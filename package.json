@@ -1,7 +1,7 @@
 {
   "name": "@fast-window/app-agent-deck",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packageManager": "pnpm@11.22.0",
   "type": "module",
   "scripts": {
@@ -19,6 +19,7 @@
     "apps:version:check": "node scripts/bump-app-version.mjs --check",
     "apps:bump:dry": "node scripts/bump-app-version.mjs --dry-run",
     "apps:bump": "node scripts/bump-app-version.mjs",
+    "apps:icons": "node scripts/sync-app-icons.mjs",
     "dev": "vite",
     "tauri": "node scripts/tauri.mjs",
     "tauri:dev": "node scripts/tauri-dev.mjs",
