@@ -41,6 +41,8 @@ export type ReferenceSettings = {
   message: string
   theme?: unknown
   wallpaper?: unknown
+  scheduler?: unknown
+  desks?: unknown
   updatedAt: string
 }
 

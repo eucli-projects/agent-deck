@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // 界面级随机属性探索原子（零外部依赖原生 CDP + 仓内自隔离会话）。
 //
-// 以确定性 Mulberry32 伪随机序列驱动无头 Chromium/Edge 连续执行壳级通用交互
-// （切换设置页、遍历设置标签、操作数值滑块、保存示例设置、触发悬浮提示、
-// 滚动悬浮滚动条、切换主题与壁纸、调整视口、刷新页面），每一步校验硬不变量；
+// 以确定性 Mulberry32 伪随机序列驱动无头 Chromium/Edge 连续执行 agent-deck 真实界面交互
+// （切换设置/对话页、折叠展开侧边栏、遍历设置分区、编辑连接草稿、操作主题自绘滑块、
+// 切换主题配色与壁纸预设、调整视口尺寸、强刷重载页面），每一步校验硬不变量；
 // 失败时保留故障截图、完整动作轨迹与可复现命令。
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -47,6 +47,8 @@ const DEV_ENDPOINT_PROBE_TIMEOUT_MS = 5_000
 const MIN_STEPS = 1
 const MAX_STEPS = 500
 const SEED_LIMIT = Number.MAX_SAFE_INTEGER
+
+const EMOTION_SSR_WARNING_PATTERN = /The pseudo class ":nth-child" is potentially unsafe when doing server-side rendering/
 
 const HELP_TEXT = `界面级随机属性探索（verify-ui-property）
 
@@ -135,37 +137,36 @@ window.addEventListener('unhandledrejection', (event) => {
 const READY_EXPRESSION = `(() => {
   const main = document.querySelector('main[data-backend-phase]')
   const phase = main ? main.getAttribute('data-backend-phase') : null
-  const inSettings = !!document.querySelector('[role=tablist]')
-  return { ready: phase === 'ready', phase, inSettings }
+  const workspace = document.querySelector('[data-area="agent-deck-workspace"]')
+  const page = workspace ? workspace.getAttribute('data-workspace-page') : null
+  return { ready: phase === 'ready' && !!workspace, phase, inSettings: page === 'settings' }
 })()`
 
 const UNCAUGHT_ERRORS_EXPRESSION = `Array.isArray(window.__fwPropertyErrors) ? window.__fwPropertyErrors : []`
 const VIEWPORT_EXPRESSION = `({ width: window.innerWidth, height: window.innerHeight })`
 const PAGE_STATE_EXPRESSION = `(() => {
   const main = document.querySelector('main[data-backend-phase]')
-  const topbar = document.querySelector('[data-area=topbar]')
-  const content = document.querySelector('[data-area=content]')
+  const workspace = document.querySelector('[data-area="agent-deck-workspace"]')
+  const topbar = document.querySelector('[data-area="deck-topbar"]')
+  const content = document.querySelector('[data-area="content"]')
   const root = document.documentElement
-  const toastViewport = document.querySelector('[data-area=toast-viewport]')
-  const settingsPage = document.querySelector('.reference-settings-page')
+  const toastViewport = document.querySelector('[data-area="toast-viewport"]')
   const scrollViewport = document.querySelector('[data-overlay-scrollbar-viewport="true"]')
   return {
     phase: main ? main.getAttribute('data-backend-phase') : null,
-    topbarHeight: topbar ? topbar.getBoundingClientRect().height : 0,
-    contentHeight: content ? content.getBoundingClientRect().height : 0,
+    page: workspace ? workspace.getAttribute('data-workspace-page') : null,
+    topbarHeight: topbar ? Math.round(topbar.getBoundingClientRect().height) : 0,
+    contentHeight: content ? Math.round(content.getBoundingClientRect().height) : 0,
     overflowX: Math.max(0, root.scrollWidth - root.clientWidth),
     viewportWidth: window.innerWidth,
     viewportHeight: window.innerHeight,
     visibleButtons: Array.from(document.querySelectorAll('button')).filter(item => item.offsetParent !== null).length,
-    inSettings: !!document.querySelector('[role=tablist]'),
-    inlineErrorCount: document.querySelectorAll('.reference-error-card, .reference-error-text').length,
     toastPosition: toastViewport ? getComputedStyle(toastViewport).position : null,
-    settingsScrollbarGutter: settingsPage ? getComputedStyle(settingsPage).scrollbarGutter : null,
     overlayScrollbarPosition: scrollViewport ? getComputedStyle(scrollViewport).position : null,
   }
 })()`
 
-const SETTINGS_TABS = ['概览', '主题配色', '壁纸', '数据', '后台', '示例设置', '自绘组件']
+const SETTINGS_TABS = ['connection', 'plugins', 'theme', 'wallpaper', 'overview']
 const THEME_PRESET_IDS = [
   'misty-blue',
   'catppuccin-latte',
@@ -186,16 +187,14 @@ const VIEWPORTS = [
   [760, 680],
 ]
 const SLIDER_KEYS = ['ArrowRight', 'ArrowLeft', 'PageUp', 'PageDown', 'Home', 'End']
-const TOAST_DEMO_BUTTONS = ['成功提示', '信息提示', '警告提示', '错误提示']
 
 const ACTION_WEIGHTS = [
   { name: 'toggle_settings_page', weight: 2 },
+  { name: 'toggle_sidebar', weight: 2 },
   { name: 'switch_settings_tab', weight: 4 },
-  { name: 'save_example_message', weight: 3 },
+  { name: 'edit_connection_draft', weight: 3 },
   { name: 'adjust_range_slider', weight: 3 },
-  { name: 'trigger_toast_demo', weight: 2 },
-  { name: 'scroll_overlay_demo', weight: 2 },
-  { name: 'switch_theme_preset', weight: 2 },
+  { name: 'switch_theme_preset', weight: 3 },
   { name: 'switch_wallpaper_preset', weight: 2 },
   { name: 'resize_viewport', weight: 2 },
   { name: 'reload_and_verify', weight: 1 },
@@ -215,61 +214,84 @@ async function waitForReady(connection) {
 async function ensureSettingsOpen(connection) {
   const state = await evaluate(connection, READY_EXPRESSION)
   if (!state?.inSettings) {
-    await clickSelector(connection, "button[aria-label='设置']")
+    await clickSelector(connection, "button[aria-label='打开设置']")
+  }
+}
+
+async function ensureChatOpen(connection) {
+  const state = await evaluate(connection, READY_EXPRESSION)
+  if (state?.inSettings) {
+    await clickSelector(connection, "button[aria-label='返回对话']")
   }
 }
 
 async function actionToggleSettingsPage({ connection }) {
   const state = await evaluate(connection, READY_EXPRESSION)
   if (state?.inSettings) {
-    await clickSelector(connection, "button[aria-label='返回主页']")
-    return { target: 'home' }
+    await clickSelector(connection, "button[aria-label='返回对话']")
+    return { target: 'chat' }
   }
-  await clickSelector(connection, "button[aria-label='设置']")
+  await clickSelector(connection, "button[aria-label='打开设置']")
   return { target: 'settings' }
+}
+
+async function actionToggleSidebar({ connection }) {
+  await ensureChatOpen(connection)
+  const label = await evaluate(
+    connection,
+    `(() => {
+      const btn = document.querySelector("button[aria-label='收起侧边栏'], button[aria-label='展开侧边栏']")
+      return btn ? btn.getAttribute('aria-label') : null
+    })()`,
+  )
+  if (!label) throw new Error('未找到侧边栏折叠/展开按钮')
+  await clickSelector(connection, `button[aria-label='${label}']`)
+  return { clicked: label }
 }
 
 async function actionSwitchSettingsTab({ connection, rng }) {
   await ensureSettingsOpen(connection)
-  const label = SETTINGS_TABS[Math.floor(rng() * SETTINGS_TABS.length)]
-  await clickSelector(connection, `button[role='tab']:has-text('${label}')`)
-  return { tab: label }
+  const tabId = SETTINGS_TABS[Math.floor(rng() * SETTINGS_TABS.length)]
+  await clickSelector(connection, `button[data-settings-nav='${tabId}']`)
+  return { tab: tabId }
 }
 
-async function actionSaveExampleMessage({ connection, step, state }) {
+async function actionEditConnectionDraft({ connection, step, rng }) {
   await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('示例设置')")
-  const message = `prop-msg-${String(step).padStart(3, '0')}`
-  await fillSelector(connection, '.reference-field input', message)
-  await clickSelector(connection, "button:has-text('保存设置')")
-  await waitForCondition(
-    '示例设置保存完成',
-    async () => {
-      const val = await evaluate(
-        connection,
-        `(() => {
-          const input = document.querySelector('.reference-field input')
-          const btn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '保存设置')
-          return { value: input ? input.value : null, disabled: btn ? btn.disabled : null }
-        })()`,
-      )
-      return val?.value === message && val?.disabled === false ? val : null
-    },
-    { timeoutMs: 20_000, intervalMs: 150 },
+  await clickSelector(connection, "button[data-settings-nav='connection']")
+  const url = rng() < 0.2 ? '' : `http://127.0.0.1:${9400 + (step % 50)}`
+  const key = rng() < 0.3 ? '' : `prop-key-${String(step).padStart(3, '0')}`
+  await fillSelector(connection, "input[aria-label='调度服务端地址']", url)
+  await fillSelector(connection, "input[aria-label='访问密钥']", key)
+  const state = await evaluate(
+    connection,
+    `(() => {
+      const urlInput = document.querySelector("input[aria-label='调度服务端地址']")
+      const keyInput = document.querySelector("input[aria-label='访问密钥']")
+      const saveBtn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '保存配置')
+      return {
+        url: urlInput ? urlInput.value : null,
+        key: keyInput ? keyInput.value : null,
+        keyType: keyInput ? keyInput.type : null,
+        saveDisabled: saveBtn ? saveBtn.disabled : null,
+      }
+    })()`,
   )
-  state.lastSavedMessage = message
-  return { message }
+  if (!url.trim() && state.saveDisabled !== true) {
+    throw new Error(`空地址时保存配置按钮未禁用：${JSON.stringify(state)}`)
+  }
+  return { url, hasKey: Boolean(key), keyType: state.keyType }
 }
 
 async function actionAdjustRangeSlider({ connection, rng }) {
   await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('自绘组件')")
-  await clickSelector(connection, "[role='slider']")
+  await clickSelector(connection, "button[data-settings-nav='theme']")
+  await clickSelector(connection, "[data-settings-panel='theme'] [role='slider']")
   const key = SLIDER_KEYS[Math.floor(rng() * SLIDER_KEYS.length)]
   await pressKey(connection, key)
   const value = await evaluate(
     connection,
-    `Number(document.querySelector("[role='slider']")?.getAttribute('aria-valuenow'))`,
+    `Number(document.querySelector("[data-settings-panel='theme'] [role='slider']")?.getAttribute('aria-valuenow'))`,
   )
   if (!Number.isFinite(value) || value < 0 || value > 100) {
     throw new Error(`滑块值越界：${value}`)
@@ -277,81 +299,9 @@ async function actionAdjustRangeSlider({ connection, rng }) {
   return { key, value }
 }
 
-async function actionTriggerToastDemo({ connection, rng }) {
+async function actionSwitchThemePreset({ connection, rng, state }) {
   await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('自绘组件')")
-  const label = TOAST_DEMO_BUTTONS[Math.floor(rng() * TOAST_DEMO_BUTTONS.length)]
-  await clickSelector(connection, `button:has-text('${label}')`)
-  const toastState = await waitForCondition(
-    `悬浮提示（${label}）出现`,
-    async () => {
-      const state = await evaluate(
-        connection,
-        `(() => {
-          const toast = document.querySelector('[data-toast]')
-          const vp = document.querySelector('[data-area=toast-viewport]')
-          const close = document.querySelector("button[aria-label='关闭提示']")
-          return {
-            visible: !!toast,
-            kind: toast ? toast.getAttribute('data-kind') : null,
-            position: vp ? getComputedStyle(vp).position : null,
-            closable: !!close,
-          }
-        })()`,
-      )
-      return state?.visible === true && state?.position === 'fixed' ? state : null
-    },
-    { timeoutMs: 15_000, intervalMs: 150 },
-  )
-  let dismissed = false
-  if (toastState.closable && rng() < 0.6) {
-    await clickSelector(connection, "button[aria-label='关闭提示']")
-    dismissed = true
-  }
-  return { label, kind: toastState.kind, dismissed }
-}
-
-async function actionScrollOverlayDemo({ connection, rng }) {
-  await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('自绘组件')")
-  const targetTop = Math.floor(rng() * 240) + 20
-  const targetLeft = Math.floor(rng() * 140) + 10
-  await evaluate(
-    connection,
-    `(() => { const box = document.querySelector('[data-demo-scroll="auto"]'); if (!box) return false; box.scrollTop = ${targetTop}; box.scrollLeft = ${targetLeft}; return true; })()`,
-  )
-  const overlay = await waitForCondition(
-    '全局悬浮滚动条响应滚动',
-    async () => {
-      const state = await evaluate(
-        connection,
-        `(() => {
-          const box = document.querySelector('[data-demo-scroll="auto"]')
-          const vp = document.querySelector('[data-overlay-scrollbar-viewport="true"]')
-          const cs = box ? getComputedStyle(box) : null
-          const bx = cs ? (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0) : 0
-          const by = cs ? (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 0
-          return {
-            position: vp ? getComputedStyle(vp).position : null,
-            hasY: !!vp?.querySelector('[data-scrollbar-thumb="y"]'),
-            hasX: !!vp?.querySelector('[data-scrollbar-thumb="x"]'),
-            trackX: box ? Math.round(box.offsetWidth - box.clientWidth - bx) : -1,
-            trackY: box ? Math.round(box.offsetHeight - box.clientHeight - by) : -1,
-          }
-        })()`,
-      )
-      return state?.position === 'fixed' && state?.hasY === true && state?.trackX === 0 && state?.trackY === 0
-        ? state
-        : null
-    },
-    { timeoutMs: 10_000, intervalMs: 100 },
-  )
-  return { targetTop, targetLeft, overlay }
-}
-
-async function actionSwitchThemePreset({ connection, rng }) {
-  await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('主题配色')")
+  await clickSelector(connection, "button[data-settings-nav='theme']")
   const presetId = THEME_PRESET_IDS[Math.floor(rng() * THEME_PRESET_IDS.length)]
   await clickSelector(connection, `[data-theme-preset='${presetId}']`)
   await waitForCondition(
@@ -362,22 +312,23 @@ async function actionSwitchThemePreset({ connection, rng }) {
     },
     { timeoutMs: 15_000, intervalMs: 150 },
   )
+  state.lastThemePreset = presetId
   return { presetId }
 }
 
 async function actionSwitchWallpaperPreset({ connection, rng }) {
   await ensureSettingsOpen(connection)
-  await clickSelector(connection, "button[role='tab']:has-text('壁纸')")
+  await clickSelector(connection, "button[data-settings-nav='wallpaper']")
   const presetId = WALLPAPER_PRESET_IDS[Math.floor(rng() * WALLPAPER_PRESET_IDS.length)]
   await clickSelector(connection, `[data-wallpaper-preset='${presetId}']`)
   return await waitForCondition(
     `切换壁纸 ${presetId}`,
     async () => {
-      const state = await evaluate(
+      const current = await evaluate(
         connection,
         `({ active: document.querySelector('main')?.getAttribute('data-wallpaper-active'), id: document.querySelector('[data-wallpaper-layer="true"]')?.getAttribute('data-wallpaper-id') })`,
       )
-      return state?.active === 'true' && state?.id === presetId ? state : null
+      return current?.active === 'true' && current?.id === presetId ? current : null
     },
     { timeoutMs: 15_000, intervalMs: 150 },
   )
@@ -400,29 +351,26 @@ async function actionResizeViewport({ connection, rng }) {
 async function actionReloadAndVerify({ connection, state }) {
   await reload(connection, { ignoreCache: true })
   await waitForReady(connection)
-  if (state.lastSavedMessage) {
-    await ensureSettingsOpen(connection)
-    await clickSelector(connection, "button[role='tab']:has-text('示例设置')")
-    const val = await waitForCondition(
-      '刷新后校验最后保存的消息',
+  if (state.lastThemePreset) {
+    const theme = await waitForCondition(
+      '刷新后校验最后保存的主题预设',
       async () => {
-        const current = await evaluate(connection, `document.querySelector('.reference-field input')?.value ?? null`)
-        return current === state.lastSavedMessage ? current : null
+        const current = await evaluate(connection, `document.querySelector('main')?.getAttribute('data-theme-preset')`)
+        return current === state.lastThemePreset ? current : null
       },
-      { timeoutMs: 20_000, intervalMs: 150 },
+      { timeoutMs: 15_000, intervalMs: 150 },
     )
-    return { reloaded: true, verifiedMessage: val }
+    return { reloaded: true, verifiedTheme: theme }
   }
-  return { reloaded: true, verifiedMessage: null }
+  return { reloaded: true, verifiedTheme: null }
 }
 
 const ACTION_HANDLERS = {
   toggle_settings_page: actionToggleSettingsPage,
+  toggle_sidebar: actionToggleSidebar,
   switch_settings_tab: actionSwitchSettingsTab,
-  save_example_message: actionSaveExampleMessage,
+  edit_connection_draft: actionEditConnectionDraft,
   adjust_range_slider: actionAdjustRangeSlider,
-  trigger_toast_demo: actionTriggerToastDemo,
-  scroll_overlay_demo: actionScrollOverlayDemo,
   switch_theme_preset: actionSwitchThemePreset,
   switch_wallpaper_preset: actionSwitchWallpaperPreset,
   resize_viewport: actionResizeViewport,
@@ -445,7 +393,8 @@ async function collectInvariants(connection, diagnostics) {
     ...(await evaluate(connection, UNCAUGHT_ERRORS_EXPRESSION)),
     ...diagnostics.pageErrors,
   ]
-  const consoleErrorCount = diagnostics.consoleErrors.length
+  const realConsoleErrors = diagnostics.consoleErrors.filter((line) => !EMOTION_SSR_WARNING_PATTERN.test(String(line || '')))
+  const consoleErrorCount = realConsoleErrors.length
   const overflowTolerance = Math.max(24, Math.ceil(pageState.viewportWidth * 0.02))
   const checks = {
     noUncaughtErrors: uncaughtErrors.length === 0,
@@ -455,9 +404,7 @@ async function collectInvariants(connection, diagnostics) {
     backendReady: pageState.phase === 'ready',
     noHorizontalOverflow: pageState.overflowX <= overflowTolerance,
     interactiveControls: pageState.visibleButtons > 0,
-    noInlineErrorBlocks: pageState.inlineErrorCount === 0,
     toastFloatingFixed: pageState.toastPosition === null || pageState.toastPosition === 'fixed',
-    noScrollbarGutter: pageState.settingsScrollbarGutter !== 'stable',
     overlayScrollbarFixed:
       pageState.overlayScrollbarPosition === null || pageState.overlayScrollbarPosition === 'fixed',
   }
@@ -470,7 +417,7 @@ async function collectInvariants(connection, diagnostics) {
 async function runVerification(options) {
   const { seed, steps } = options
   const reproduceCommand = `node .dev-tools/general-verification-tools/verify-ui-property/run.mjs --seed ${seed} --steps ${steps}`
-  const session = createSession('v5-ref-ui-property', { repoRoot: REPO_ROOT })
+  const session = createSession('agent-deck-ui-property', { repoRoot: REPO_ROOT })
   let browser = null
   let connection = null
   let diagnostics = null
@@ -496,7 +443,7 @@ async function runVerification(options) {
   }
 
   const rng = mulberry32(seed)
-  const modelState = { lastSavedMessage: null }
+  const modelState = { lastThemePreset: null }
 
   try {
     let backendExe = options.backendExe ? path.resolve(options.backendExe) : ''

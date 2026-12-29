@@ -3,22 +3,17 @@ import { createRoot } from 'react-dom/client'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { AgentDeckApp } from './App'
 import { createDirectClient, isTauriRuntime, readDevEndpoint } from './directClient'
-import { AppFeedback, ToastProvider, useToast } from './feedback'
+import { installExternalLinkGuard } from './externalLinkGuard'
+import { ToastProvider, useToast } from './feedback'
+import { isDataDirLockedByOverride } from './launchOverrides'
+import { createDeckStore } from './scheduler/deckStore'
+import type { PersistedDesksState, SchedulerConnectionConfig } from './scheduler/types'
+import { installOverlayScrollbar } from './scrollbar'
 import {
-  buildTopbarOverrideBadge,
-  canPickDataDirInRuntime,
-  collectActiveOverrides,
-  isDataDirLockedByOverride,
-} from './launchOverrides'
-import { ReferenceTopbar } from './ReferenceTopbar'
-import { installOverlayScrollbar, OverlayScrollbarViewport } from './scrollbar'
-import { SettingsPage, type SettingsTab } from './SettingsPage'
-import {
-  ThemeStyle,
   defaultColorThemeSettings,
   normalizeColorThemeSettings,
-  resolveColorThemePreview,
   type ColorThemeDraft,
   type ColorThemeSettingsModel,
 } from './theme'
@@ -30,13 +25,10 @@ import type {
   ReferenceSettings,
 } from './types'
 import { DEFAULT_LAUNCH_INFO } from './types'
-import { installExternalLinkGuard } from './externalLinkGuard'
 import {
-  WallpaperBackdrop,
   defaultWallpaperSettings,
   normalizeWallpaperSettings,
   preloadWallpaperPresets,
-  resolveActiveWallpaper,
   type WallpaperSettingsModel,
 } from './wallpaper'
 import './styles.css'
@@ -51,14 +43,10 @@ function errorMessage(error: unknown, fallback: string): string {
 
 function AppShell() {
   const toast = useToast()
-  const [page, setPage] = React.useState<'home' | 'settings'>('home')
-  const [settingsTab, setSettingsTab] = React.useState<SettingsTab>('overview')
   const [launchInfo, setLaunchInfo] = React.useState<FwLaunchInfo>(DEFAULT_LAUNCH_INFO)
   const [initialCommand, setInitialCommand] = React.useState<string | null>(null)
   const [runtimeCommand, setRuntimeCommand] = React.useState<string | null>(null)
   const [status, setStatus] = React.useState<DataDirStatus | null>(null)
-  const [settings, setSettings] = React.useState<ReferenceSettings | null>(null)
-  const [message, setMessage] = React.useState('')
   const [themeSettings, setThemeSettings] = React.useState<ColorThemeSettingsModel>(
     defaultColorThemeSettings,
   )
@@ -71,13 +59,30 @@ function AppShell() {
   const [phase, setPhase] = React.useState<BackendPhase>('starting')
   const [busy, setBusy] = React.useState(false)
   const [connectionError, setConnectionError] = React.useState<string | null>(null)
+  const clientRef = React.useRef<DirectClient | null>(null)
   const readyRef = React.useRef(false)
+
+  const [store] = React.useState(() =>
+    createDeckStore({
+      notify: (msg, kind) => toast.show(msg, kind ?? 'info'),
+      persistScheduler: async (scheduler: SchedulerConnectionConfig) => {
+        if (!clientRef.current) return
+        await clientRef.current.request<ReferenceSettings>('deck.settings.save', { scheduler })
+      },
+      persistDesks: async (desks: PersistedDesksState) => {
+        if (!clientRef.current) return
+        await clientRef.current.request<ReferenceSettings>('deck.settings.save', { desks })
+      },
+    }),
+  )
 
   const markAppReady = React.useCallback(() => {
     if (readyRef.current) return
     readyRef.current = true
     if (!isTauriRuntime()) return
-    void invoke('app_ready').catch(() => {})
+    void invoke('app_ready').catch(() => {
+      // 宿主就绪信号重复触发时静默忽略
+    })
   }, [])
 
   const refreshStatus = React.useCallback(async () => {
@@ -106,48 +111,50 @@ function AppShell() {
     (nextSettings: ReferenceSettings, activeClient: DirectClient | null) => {
       const normalizedTheme = normalizeColorThemeSettings(nextSettings.theme)
       const normalizedWallpaper = normalizeWallpaperSettings(nextSettings.wallpaper)
-      setSettings(nextSettings)
-      setMessage(nextSettings.message)
       setThemeSettings(normalizedTheme)
       setThemeDraft(null)
       setWallpaperSettings(normalizedWallpaper)
       preloadWallpaperPresets(activeClient, normalizedWallpaper.presets)
+      store.hydrateFromPersisted({
+        scheduler: nextSettings.scheduler,
+        desks: nextSettings.desks,
+      })
     },
-    [],
+    [store],
   )
 
-  const connect = React.useCallback(async (options?: {
-    restartBackend?: boolean
-    successMessage?: string
-  }) => {
-    setBusy(true)
-    setConnectionError(null)
-    setPhase('starting')
-    client?.close()
-    setClient(null)
-    try {
-      if (options?.restartBackend && isTauriRuntime()) await invoke('restart_backend')
-      const nextClient = await createDirectClient()
-      const [nextSettings, nextHealth] = await Promise.all([
-        nextClient.request<ReferenceSettings>('deck.settings.get'),
-        nextClient.request<Record<string, unknown>>('deck.health'),
-      ])
-      setClient(nextClient)
-      applyLoadedSettings(nextSettings, nextClient)
-      setHealth(nextHealth)
-      setPhase('ready')
-      await refreshStatus()
-      if (options?.successMessage) {
-        toast.show(options.successMessage, 'success')
+  const connect = React.useCallback(
+    async (options?: { restartBackend?: boolean; successMessage?: string }) => {
+      setBusy(true)
+      setConnectionError(null)
+      setPhase('starting')
+      clientRef.current?.close()
+      clientRef.current = null
+      setClient(null)
+      try {
+        if (options?.restartBackend && isTauriRuntime()) await invoke('restart_backend')
+        const nextClient = await createDirectClient()
+        const [nextSettings, nextHealth] = await Promise.all([
+          nextClient.request<ReferenceSettings>('deck.settings.get'),
+          nextClient.request<Record<string, unknown>>('deck.health'),
+        ])
+        clientRef.current = nextClient
+        setClient(nextClient)
+        applyLoadedSettings(nextSettings, nextClient)
+        setHealth(nextHealth)
+        setPhase('ready')
+        await refreshStatus()
+        if (options?.successMessage) toast.show(options.successMessage, 'success')
+      } catch (e) {
+        setPhase('failed')
+        setConnectionError(errorMessage(e, '启动 agent-deck 本地 Go 侧车失败'))
+        await refreshStatus()
+      } finally {
+        setBusy(false)
       }
-    } catch (e) {
-      setPhase('failed')
-      setConnectionError(errorMessage(e, '启动 v5 reference Go 后台失败'))
-      await refreshStatus()
-    } finally {
-      setBusy(false)
-    }
-  }, [applyLoadedSettings, client, refreshStatus, toast])
+    },
+    [applyLoadedSettings, refreshStatus, toast],
+  )
 
   React.useEffect(() => {
     markAppReady()
@@ -177,80 +184,72 @@ function AppShell() {
     if (!isTauriRuntime()) return
     let unlisten: (() => void) | null = null
     let cancelled = false
-    void listen<{ command?: string }>('fw-app-command', event => {
+    void listen<{ command?: string }>('fw-app-command', (event) => {
       const command = String(event.payload?.command || '').trim()
       if (command) setRuntimeCommand(command)
     })
-      .then(nextUnlisten => {
+      .then((nextUnlisten) => {
         if (cancelled) nextUnlisten()
         else unlisten = nextUnlisten
       })
-      .catch(() => {})
+      .catch(() => {
+        // 事件通道尚未就绪时忽略
+      })
     return () => {
       cancelled = true
       unlisten?.()
     }
   }, [])
 
-  React.useEffect(() => () => client?.close(), [client])
-
-  const saveSettings = React.useCallback(async () => {
-    if (!client) return
-    setBusy(true)
-    try {
-      const saved = await client.request<ReferenceSettings>('deck.settings.save', { message })
-      setSettings(saved)
-      setMessage(saved.message)
-      toast.show('示例设置已保存', 'success')
-    } catch (e) {
-      toast.show(errorMessage(e, '保存设置失败'), 'error')
-    } finally {
-      setBusy(false)
-    }
-  }, [client, message, toast])
+  React.useEffect(
+    () => () => {
+      clientRef.current?.close()
+      clientRef.current = null
+      store.dispose()
+    },
+    [store],
+  )
 
   const commitThemeSettings = React.useCallback(
     async (nextTheme: ColorThemeSettingsModel, toastMessage: string) => {
       const normalized = normalizeColorThemeSettings(nextTheme)
       setThemeSettings(normalized)
-      if (!client) {
+      if (!clientRef.current) {
         toast.show(toastMessage, 'success')
         return
       }
       try {
-        const saved = await client.request<ReferenceSettings>('deck.settings.save', {
+        const saved = await clientRef.current.request<ReferenceSettings>('deck.settings.save', {
           theme: normalized,
         })
-        setSettings(saved)
         setThemeSettings(normalizeColorThemeSettings(saved.theme))
         toast.show(toastMessage, 'success')
       } catch (e) {
         toast.show(errorMessage(e, '保存配色主题失败'), 'error')
       }
     },
-    [client, toast],
+    [toast],
   )
 
   const commitWallpaperSettings = React.useCallback(
     async (nextWallpaper: WallpaperSettingsModel, toastMessage?: string) => {
       const normalized = normalizeWallpaperSettings(nextWallpaper)
       setWallpaperSettings(normalized)
-      if (!client) {
+      if (!clientRef.current) {
         if (toastMessage) toast.show(toastMessage, 'success')
         return
       }
       try {
-        const saved = await client.request<ReferenceSettings>('deck.settings.save', {
+        const saved = await clientRef.current.request<ReferenceSettings>('deck.settings.save', {
           wallpaper: normalized,
         })
-        setSettings(saved)
         setWallpaperSettings(normalizeWallpaperSettings(saved.wallpaper))
         if (toastMessage) toast.show(toastMessage, 'success')
       } catch (e) {
         toast.show(errorMessage(e, '保存壁纸设置失败'), 'error')
       }
     },
-    [client, toast],
+    [toast],
   )
 
   const pickDataDir = React.useCallback(async () => {
@@ -260,7 +259,7 @@ function AppShell() {
       const next = await invoke<DataDirStatus | null>('pick_data_dir')
       if (!next) return
       setStatus(next)
-      await connect({ successMessage: '已切换数据目录并重新连接后台' })
+      await connect({ successMessage: '已切换数据目录并重新连接侧车' })
     } catch (e) {
       setPhase('failed')
       setConnectionError(errorMessage(e, '切换数据目录失败'))
@@ -270,99 +269,41 @@ function AppShell() {
     }
   }, [connect, refreshStatus, status])
 
-  const openOverridesPanel = React.useCallback(() => {
-    setSettingsTab('overview')
-    setPage('settings')
-  }, [])
-
   const restartBackend = React.useCallback(
-    () => connect({ restartBackend: true, successMessage: '后台已重启并重新连接' }),
+    () => connect({ restartBackend: true, successMessage: '本地侧车已重启并重新连接' }),
     [connect],
   )
 
-  const activeOverrides = collectActiveOverrides(launchInfo, status)
-  const overrideBadge = buildTopbarOverrideBadge(activeOverrides)
-  const canPickDataDir = canPickDataDirInRuntime(isTauriRuntime(), status)
-  const activeThemePreset = resolveColorThemePreview(themeSettings, themeDraft)
-  const activeWallpaper = resolveActiveWallpaper(wallpaperSettings)
-  const appStyle = activeWallpaper
-    ? ({
-        '--deck-topbar-live-opacity': `${wallpaperSettings.surface.topbarOpacity}%`,
-        '--deck-topbar-live-blur': `${wallpaperSettings.surface.topbarBlur}px`,
-      } as React.CSSProperties)
-    : undefined
-
   return (
-    <>
-      <ThemeStyle preset={activeThemePreset} />
-      <main
-        className="reference-app"
-        style={appStyle}
-        data-backend-phase={phase}
-        data-theme-preset={activeThemePreset.id}
-        data-theme-mode={activeThemePreset.mode}
-        data-wallpaper-active={String(Boolean(activeWallpaper))}
-      >
-        <WallpaperBackdrop settings={wallpaperSettings} />
-
-        <ReferenceTopbar
-          page={page}
-          standalone={launchInfo.standalone}
-          overrideBadge={overrideBadge}
-          onBack={() => setPage('home')}
-          onOpenSettings={() => setPage('settings')}
-          onOpenOverrides={openOverridesPanel}
-          onStartDragging={() => currentAppWindow()?.startDragging()}
-          windowActions={{
-            minimize: () => currentAppWindow()?.minimize(),
-            toggleMaximize: () => currentAppWindow()?.toggleMaximize(),
-            closeToTray: () => (isTauriRuntime() ? invoke('hide_to_tray') : undefined),
-          }}
-        />
-
-        <div className="reference-content" data-area="content">
-          {page === 'settings' ? (
-            <SettingsPage
-              activeTab={settingsTab}
-              onTabChange={setSettingsTab}
-              launchInfo={launchInfo}
-              activeOverrides={activeOverrides}
-              initialCommand={initialCommand}
-              runtimeCommand={runtimeCommand}
-              status={status}
-              settings={settings}
-              message={message}
-              health={health}
-              client={client}
-              phase={phase}
-              busy={busy}
-              themeSettings={themeSettings}
-              themeDraft={themeDraft}
-              wallpaperSettings={wallpaperSettings}
-              onThemeDraftChange={setThemeDraft}
-              onCommitThemeSettings={commitThemeSettings}
-              onPreviewWallpaperSettings={setWallpaperSettings}
-              onCommitWallpaperSettings={commitWallpaperSettings}
-              onMessageChange={setMessage}
-              onSaveSettings={saveSettings}
-              onPickDataDir={pickDataDir}
-              onRestartBackend={restartBackend}
-            />
-          ) : null}
-        </div>
-
-        <AppFeedback
-          phase={phase}
-          connectionError={connectionError}
-          canPickDataDir={canPickDataDir}
-          onRetry={() => void restartBackend()}
-          onPickDataDir={() => void pickDataDir()}
-          onDismissConnectionError={() => setConnectionError(null)}
-        />
-
-        <OverlayScrollbarViewport />
-      </main>
-    </>
+    <AgentDeckApp
+      store={store}
+      launchInfo={launchInfo}
+      initialCommand={initialCommand}
+      runtimeCommand={runtimeCommand}
+      status={status}
+      sidecarHealth={health}
+      sidecarClient={client}
+      phase={phase}
+      busy={busy}
+      connectionError={connectionError}
+      tauriRuntime={isTauriRuntime()}
+      themeSettings={themeSettings}
+      themeDraft={themeDraft}
+      wallpaperSettings={wallpaperSettings}
+      onThemeDraftChange={setThemeDraft}
+      onCommitThemeSettings={commitThemeSettings}
+      onPreviewWallpaperSettings={setWallpaperSettings}
+      onCommitWallpaperSettings={commitWallpaperSettings}
+      onPickDataDir={pickDataDir}
+      onRestartBackend={restartBackend}
+      onDismissConnectionError={() => setConnectionError(null)}
+      onStartDragging={() => currentAppWindow()?.startDragging()}
+      windowActions={{
+        minimize: () => currentAppWindow()?.minimize(),
+        toggleMaximize: () => currentAppWindow()?.toggleMaximize(),
+        closeToTray: () => (isTauriRuntime() ? invoke('hide_to_tray') : undefined),
+      }}
+    />
   )
 }
 

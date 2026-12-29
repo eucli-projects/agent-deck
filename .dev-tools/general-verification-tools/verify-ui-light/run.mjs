@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 // 轻量快检档界面自动化验收原子（零外部依赖原生 CDP + 仓内自隔离会话）。
 //
-// 在临时隔离会话内编译（或复用）Go 侧车并拉起 dev-web-harness，用无头 Chromium/Edge
-// 经原生 CDP 驱动真实页面，完成设置保存、悬浮 Toast、自绘滑块、悬浮滚动条、主题配色、
-// 壁纸取景弹窗、刷新持久化回环与零控制台/未捕获异常校验；结束后硬核验端口关闭、
-// 哨兵主目录零越界与源码工作区零污染。
+// 在临时隔离会话内编译（或复用）Go 侧车、拉起 dev-web-harness 与零依赖 loopback 模拟调度服务，
+// 用无头 Chromium/Edge 经原生 CDP 驱动 agent-deck 真实页面，完成：
+//   1. 调度连接保存与 Bearer 鉴权连通、悬浮 Toast 零抖动出现/自动消隐；
+//   2. 颜色主题预设切换、色板等高、边框透明度自绘滑块校验；
+//   3. 壁纸多预设启用与窄视口（760x515）取景弹窗无裁切保存；
+//   4. 概览与数据面板渲染、强刷重载持久化回环与零控制台/未捕获异常校验；
+//   5. 停机后端口关闭、哨兵主目录零越界与源码工作区零污染。
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -21,6 +25,7 @@ import {
   fillSelector,
   launchHeadlessBrowser,
   navigate,
+  pressKey,
   reload,
   reserveLoopbackPort,
   resolveBrowserExecutable,
@@ -39,7 +44,7 @@ const DEV_ENDPOINT_ROUTE = '/__agent_deck_dev_endpoint'
 const SIDECAR_EXE_NAME = IS_WINDOWS ? 'agent-deck-backend.exe' : 'agent-deck-backend'
 const SCREENSHOT_NAME = 'ui-light-verified.png'
 const REPORT_NAME = 'verify-ui-light.report.json'
-const SMOKE_MESSAGE = 'ui-light-smoke-persisted-01'
+const MOCK_SCHEDULER_KEY = 'deck-ui-light-smoke-key-01'
 const DEV_ENDPOINT_PROBE_TIMEOUT_MS = 5_000
 
 const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
@@ -51,6 +56,13 @@ const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
   --backend-exe <path>  复用指定 ${SIDECAR_EXE_NAME}；缺省在临时隔离会话内现场编译
   -h, --help            显示本帮助
 `
+
+// 仅允许过滤 MUI/Emotion 在 Vite 开发态输出的一类已知 SSR 伪类提示；其余 console.error 一律失败。
+const EMOTION_SSR_WARNING_PATTERN = /The pseudo class ":nth-child" is potentially unsafe when doing server-side rendering/
+
+export function isKnownConsoleNoise(line) {
+  return EMOTION_SSR_WARNING_PATTERN.test(String(line || ''))
+}
 
 export function parseArgs(argv) {
   const options = { backendExe: '', help: false }
@@ -86,6 +98,67 @@ function buildBackend(tempDir) {
   return backendExe
 }
 
+function startMockSchedulerServer(port, expectedKey) {
+  return new Promise((resolve, reject) => {
+    const stats = { healthCalls: 0, pluginsCalls: 0, sessionsCalls: 0, authRejected: 0 }
+    const server = http.createServer((req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', '*')
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
+      if (req.method === 'OPTIONS') {
+        res.statusCode = 204
+        res.end()
+        return
+      }
+      const pathname = new URL(req.url || '/', `http://127.0.0.1:${port}`).pathname
+      const sendJson = (status, body) => {
+        res.statusCode = status
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.end(JSON.stringify(body))
+      }
+      if (pathname === '/health') {
+        stats.healthCalls += 1
+        sendJson(200, {
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.2.1-ui-light',
+          active_sessions: 0,
+          installed_plugins: 0,
+        })
+        return
+      }
+      const auth = String(req.headers.authorization || '')
+      if (auth !== `Bearer ${expectedKey}`) {
+        stats.authRejected += 1
+        sendJson(401, { error: { code: 'unauthorized', message: 'invalid bearer key' } })
+        return
+      }
+      if (pathname === '/v1/plugins') {
+        stats.pluginsCalls += 1
+        sendJson(200, { plugins: [] })
+        return
+      }
+      if (pathname === '/v1/sessions') {
+        stats.sessionsCalls += 1
+        sendJson(200, { sessions: [] })
+        return
+      }
+      sendJson(404, { error: { code: 'not_found', message: `unknown route ${pathname}` } })
+    })
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', () => {
+      resolve({
+        url: `http://127.0.0.1:${port}`,
+        stats,
+        close: () =>
+          new Promise((done) => {
+            server.close(() => done())
+          }),
+      })
+    })
+  })
+}
+
 const INIT_ERROR_CAPTURE_SCRIPT = `
 window.__fwVerifyErrors = []
 window.addEventListener('error', (event) => {
@@ -99,86 +172,50 @@ window.addEventListener('unhandledrejection', (event) => {
 const READY_EXPRESSION = `(() => {
   const main = document.querySelector('main[data-backend-phase]')
   const phase = main ? main.getAttribute('data-backend-phase') : null
-  const settingsBtn = document.querySelector("button[aria-label='设置']")
-  return { ready: phase === 'ready' && !!settingsBtn, phase, hasSettingsButton: !!settingsBtn }
+  const workspace = document.querySelector('[data-area="agent-deck-workspace"]')
+  const topbar = document.querySelector('[data-area="deck-topbar"]')
+  const settingsBtn = document.querySelector("button[aria-label='打开设置']")
+  return {
+    ready: phase === 'ready' && !!workspace && !!topbar && !!settingsBtn,
+    phase,
+    hasWorkspace: !!workspace,
+    hasTopbar: !!topbar,
+    hasSettingsButton: !!settingsBtn,
+  }
 })()`
 
 const UNCAUGHT_ERRORS_EXPRESSION = `Array.isArray(window.__fwVerifyErrors) ? window.__fwVerifyErrors : []`
 
-const MESSAGE_INPUT_STATE_EXPRESSION = `(() => {
-  const input = document.querySelector('.reference-field input')
-  const saveBtn = Array.from(document.querySelectorAll('button')).find(btn => (btn.textContent || '').trim() === '保存设置')
-  return { visible: !!input, value: input ? input.value : null, saveDisabled: saveBtn ? saveBtn.disabled : null }
+const CONNECTION_PANEL_STATE_EXPRESSION = `(() => {
+  const panel = document.querySelector('[data-testid="scheduler-connection-panel"]')
+  const urlInput = document.querySelector("input[aria-label='调度服务端地址']")
+  const keyInput = document.querySelector("input[aria-label='访问密钥']")
+  const saveBtn = Array.from(document.querySelectorAll('button')).find(btn => (btn.textContent || '').trim() === '保存配置')
+  const badge = document.querySelector('[data-connection-status]')
+  return {
+    visible: !!panel && !!urlInput && !!keyInput,
+    url: urlInput ? urlInput.value : null,
+    key: keyInput ? keyInput.value : null,
+    keyType: keyInput ? keyInput.type : null,
+    saveDisabled: saveBtn ? saveBtn.disabled : null,
+    connectionStatus: badge ? badge.getAttribute('data-connection-status') : null,
+  }
 })()`
 
 const LAYOUT_AND_TOAST_EXPRESSION = `(() => {
-  const panel = document.querySelector('.reference-settings-panel:not([hidden]) .reference-panel')
-  const saveBtn = Array.from(document.querySelectorAll('button')).find(btn => (btn.textContent || '').trim() === '保存设置')
+  const panel = document.querySelector('[data-settings-panel-active="true"] [data-testid="scheduler-connection-panel"]')
+  const saveBtn = Array.from(document.querySelectorAll('button')).find(btn => (btn.textContent || '').trim().includes('保存'))
   const viewport = document.querySelector('[data-area=toast-viewport]')
   const toast = document.querySelector('[data-toast]')
-  const inlineErrors = document.querySelectorAll('.reference-error-card, .reference-error-text').length
   return {
-    panelY: panel ? panel.getBoundingClientRect().y : null,
-    panelHeight: panel ? panel.getBoundingClientRect().height : null,
-    saveBtnY: saveBtn ? saveBtn.getBoundingClientRect().y : null,
-    inlineErrorCount: inlineErrors,
+    panelY: panel ? Math.round(panel.getBoundingClientRect().y) : null,
+    saveBtnY: saveBtn ? Math.round(saveBtn.getBoundingClientRect().y) : null,
     toast: toast ? {
       name: toast.getAttribute('data-toast'),
-      key: toast.getAttribute('data-toast-key'),
       kind: toast.getAttribute('data-kind'),
-      instance: toast.getAttribute('data-toast-instance'),
       text: (toast.textContent || '').trim(),
       viewportPosition: viewport ? getComputedStyle(viewport).position : null,
     } : null,
-  }
-})()`
-
-const SCROLLBAR_STATE_EXPRESSION = `(() => {
-  const page = document.querySelector('.reference-settings-page')
-  const autoBox = document.querySelector('[data-demo-scroll="auto"]')
-  const managedBox = document.querySelector('[data-demo-scroll="managed"]')
-  const managedRoot = managedBox ? managedBox.closest('[data-scroll-area="true"]') : null
-  const overlayVp = document.querySelector('[data-overlay-scrollbar-viewport="true"]')
-  const probe = document.createElement('span')
-  probe.style.color = 'var(--deck-accent)'
-  document.body.appendChild(probe)
-  const expectedAccent = getComputedStyle(probe).color
-  probe.remove()
-  const measureTrack = (el) => {
-    if (!el) return null
-    const cs = getComputedStyle(el)
-    const bx = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0)
-    const by = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
-    return {
-      trackX: Math.round(el.offsetWidth - el.clientWidth - bx),
-      trackY: Math.round(el.offsetHeight - el.clientHeight - by),
-      scrollTop: el.scrollTop,
-      scrollLeft: el.scrollLeft,
-      canY: el.scrollHeight > el.clientHeight + 1,
-      canX: el.scrollWidth > el.clientWidth + 1,
-    }
-  }
-  const thumbInfo = (root, axis) => {
-    const el = root ? root.querySelector('[data-scrollbar-thumb="' + axis + '"]') : null
-    if (!el) return null
-    const r = el.getBoundingClientRect()
-    return {
-      width: Math.round(r.width),
-      height: Math.round(r.height),
-      top: Math.round(r.top),
-      left: Math.round(r.left),
-      backgroundColor: getComputedStyle(el).backgroundColor,
-    }
-  }
-  return {
-    expectedAccent,
-    pageGutter: page ? getComputedStyle(page).scrollbarGutter : null,
-    autoBox: measureTrack(autoBox),
-    managedBox: measureTrack(managedBox),
-    overlayViewportPosition: overlayVp ? getComputedStyle(overlayVp).position : null,
-    overlayThumbY: thumbInfo(overlayVp, 'y'),
-    overlayThumbX: thumbInfo(overlayVp, 'x'),
-    managedThumbY: thumbInfo(managedRoot, 'y'),
   }
 })()`
 
@@ -202,7 +239,8 @@ const APPEARANCE_STATE_EXPRESSION = `(() => {
 })()`
 
 const SLIDER_TRACK_EXPRESSION = `(() => {
-  const slider = document.querySelector('[role="slider"]')
+  const activePanel = document.querySelector('[data-settings-panel-active="true"]')
+  const slider = activePanel ? activePanel.querySelector('[role="slider"]') : null
   const track = slider ? slider.querySelector('[data-slider-track="true"]') : null
   const fill = slider ? slider.querySelector('[data-slider-fill="true"]') : null
   const probe = document.createElement('span')
@@ -221,7 +259,7 @@ const SLIDER_TRACK_EXPRESSION = `(() => {
 })()`
 
 const THEME_SWATCH_ALIGN_EXPRESSION = `(() => {
-  const cards = Array.from(document.querySelectorAll('.reference-swatch-card'))
+  const cards = Array.from(document.querySelectorAll('[data-settings-panel="theme"] .reference-swatch-card'))
   const heights = cards.map(c => Math.round(c.getBoundingClientRect().height))
   return {
     count: cards.length,
@@ -304,10 +342,11 @@ async function waitForDevEndpoint(webPort, dataDir, harness, probeTimeoutMs = DE
 }
 
 async function runVerification(options) {
-  const session = createSession('v5-ref-ui-light', { repoRoot: REPO_ROOT })
+  const session = createSession('agent-deck-ui-light', { repoRoot: REPO_ROOT })
   let browser = null
   let connection = null
   let diagnostics = null
+  let mockScheduler = null
   let keepOnFailure = false
 
   const report = {
@@ -336,6 +375,9 @@ async function runVerification(options) {
     } else {
       backendExe = buildBackend(session.tempDir)
     }
+
+    const mockPort = session.trackPort(await reserveLoopbackPort())
+    mockScheduler = await startMockSchedulerServer(mockPort, MOCK_SCHEDULER_KEY)
 
     const webPort = session.trackPort(await reserveLoopbackPort())
     const pageUrl = `http://127.0.0.1:${webPort}/`
@@ -396,50 +438,53 @@ async function runVerification(options) {
     report.checks.mainReady = true
     report.details.mainReady = ready
 
-    await clickSelector(connection, "button[aria-label='设置']")
-    await clickSelector(connection, "button[role='tab']:has-text('示例设置')")
+    // 1. 调度连接保存 + Bearer 密钥显隐 + 真实连通 + 悬浮 Toast 零布局抖动
+    await clickSelector(connection, "button[aria-label='打开设置']")
+    await clickSelector(connection, "button[data-settings-nav='connection']")
     await waitForCondition(
-      '示例设置输入框就绪',
+      '调度连接面板就绪',
       async () => {
-        const state = await evaluate(connection, MESSAGE_INPUT_STATE_EXPRESSION)
-        return state?.visible === true && state?.saveDisabled === false ? state : null
+        const state = await evaluate(connection, CONNECTION_PANEL_STATE_EXPRESSION)
+        return state?.visible === true ? state : null
       },
       { timeoutMs: 20_000, intervalMs: 150 },
     )
     const beforeSave = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-    await fillSelector(connection, '.reference-field input', SMOKE_MESSAGE)
-    await clickSelector(connection, "button:has-text('保存设置')")
+    await fillSelector(connection, "input[aria-label='调度服务端地址']", mockScheduler.url)
+    await fillSelector(connection, "input[aria-label='访问密钥']", MOCK_SCHEDULER_KEY)
+    await clickSelector(connection, "button[aria-label='显示访问密钥']")
+    const keyRevealed = await evaluate(connection, CONNECTION_PANEL_STATE_EXPRESSION)
+    await clickSelector(connection, "button[aria-label='隐藏访问密钥']")
+    const keyMasked = await evaluate(connection, CONNECTION_PANEL_STATE_EXPRESSION)
+    report.checks.connectionKeyVisibilityToggle =
+      keyRevealed?.keyType === 'text' && keyMasked?.keyType === 'password'
 
-    await waitForCondition(
-      '设置保存落盘',
-      async () => {
-        const state = await evaluate(connection, MESSAGE_INPUT_STATE_EXPRESSION)
-        return state?.value === SMOKE_MESSAGE && state?.saveDisabled === false ? state : null
-      },
-      { timeoutMs: 20_000, intervalMs: 150 },
-    )
+    await clickSelector(connection, "button:has-text('保存配置')")
     const afterSave = await waitForCondition(
-      '保存成功悬浮 Toast 出现',
+      '调度连接保存并连通悬浮 Toast 出现',
       async () => {
         const state = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
+        const conn = await evaluate(connection, CONNECTION_PANEL_STATE_EXPRESSION)
         const ok =
+          conn?.connectionStatus === 'connected' &&
           state?.toast?.kind === 'success' &&
           state?.toast?.viewportPosition === 'fixed' &&
-          String(state?.toast?.text ?? '').includes('示例设置已保存')
-        return ok ? state : null
+          String(state?.toast?.text ?? '').includes('已保存并连通')
+        return ok ? { layout: state, conn } : null
       },
       { timeoutMs: 20_000, intervalMs: 150 },
     )
-    const panelYShift = Math.abs((afterSave.panelY ?? 0) - (beforeSave.panelY ?? 0))
-    const panelHeightShift = Math.abs((afterSave.panelHeight ?? 0) - (beforeSave.panelHeight ?? 0))
-    const saveBtnYShift = Math.abs((afterSave.saveBtnY ?? 0) - (beforeSave.saveBtnY ?? 0))
-    report.details.saveToastLayout = { beforeSave, afterSave, panelYShift, panelHeightShift, saveBtnYShift }
-    report.checks.settingsSaved = true
+    const panelYShift = Math.abs((afterSave.layout.panelY ?? 0) - (beforeSave.panelY ?? 0))
+    const saveBtnYShift = Math.abs((afterSave.layout.saveBtnY ?? 0) - (beforeSave.saveBtnY ?? 0))
+    report.details.saveConnection = { beforeSave, afterSave, panelYShift, saveBtnYShift, mockStats: mockScheduler.stats }
+    report.checks.connectionSavedAndConnected =
+      afterSave.conn.connectionStatus === 'connected' &&
+      mockScheduler.stats.healthCalls >= 1 &&
+      mockScheduler.stats.pluginsCalls >= 1 &&
+      mockScheduler.stats.sessionsCalls >= 1 &&
+      mockScheduler.stats.authRejected === 0
     report.checks.toastFloatingSuccess = true
-    report.checks.zeroInlineErrorBlocks =
-      beforeSave.inlineErrorCount === 0 && afterSave.inlineErrorCount === 0
-    report.checks.toastZeroLayoutShift =
-      panelYShift === 0 && panelHeightShift === 0 && saveBtnYShift === 0
+    report.checks.toastZeroLayoutShift = panelYShift === 0 && saveBtnYShift === 0
 
     await waitForCondition(
       '保存成功悬浮 Toast 自动消失',
@@ -451,130 +496,32 @@ async function runVerification(options) {
     )
     report.checks.toastAutoDismiss = true
 
-    await clickSelector(connection, "button[role='tab']:has-text('自绘组件')")
-    const sliderTrackState = await evaluate(connection, SLIDER_TRACK_EXPRESSION)
+    // 2. 颜色主题预设切换 + 色板等高 + 自绘滑块交互与轨道校验
+    await clickSelector(connection, "button[data-settings-nav='theme']")
+    const swatchAlign = await evaluate(connection, THEME_SWATCH_ALIGN_EXPRESSION)
+    report.details.themeSwatchAlign = swatchAlign
+    report.checks.themeSwatchesUniformHeight =
+      swatchAlign?.count >= 10 && swatchAlign.maxHeight - swatchAlign.minHeight <= 2
+
+    await clickSelector(connection, "[data-settings-panel='theme'] [role='slider']")
+    await pressKey(connection, 'PageUp')
+    const sliderTrackState = await waitForCondition(
+      '主题边框透明度自绘滑块响应按键并渲染填充轨道',
+      async () => {
+        const state = await evaluate(connection, SLIDER_TRACK_EXPRESSION)
+        return (state?.fill?.width ?? 0) > 10 ? state : null
+      },
+      { timeoutMs: 10_000, intervalMs: 100 },
+    )
     report.details.sliderTrack = sliderTrackState
     report.checks.sliderHasVisibleTrack =
       sliderTrackState?.hasSlider === true &&
-      (sliderTrackState?.track?.width ?? 0) >= 100 &&
+      (sliderTrackState?.track?.width ?? 0) >= 80 &&
       (sliderTrackState?.track?.height ?? 0) >= 4 &&
       (sliderTrackState?.fill?.width ?? 0) > 10 &&
       (sliderTrackState?.fill?.height ?? 0) >= 4 &&
       sliderTrackState?.fill?.bg === sliderTrackState?.expectedAccent
 
-    await captureScreenshot(connection, path.join(session.evidenceDir, 'ui-light-components.png'))
-    const beforeProgress = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-    await clickSelector(connection, "button:has-text('开始进度（1/3）')")
-    const step1 = await waitForCondition(
-      '进度 Toast 1/3',
-      async () => {
-        const state = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-        return state?.toast?.key === 'demo-progress' &&
-          state?.toast?.kind === 'progress' &&
-          String(state?.toast?.text ?? '').includes('1 / 3')
-          ? state
-          : null
-      },
-      { timeoutMs: 15_000, intervalMs: 150 },
-    )
-    await clickSelector(connection, "button:has-text('推进进度（2/3）')")
-    const step2 = await waitForCondition(
-      '进度 Toast 2/3 原位更新',
-      async () => {
-        const state = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-        return state?.toast?.key === 'demo-progress' &&
-          state?.toast?.kind === 'progress' &&
-          String(state?.toast?.text ?? '').includes('2 / 3')
-          ? state
-          : null
-      },
-      { timeoutMs: 15_000, intervalMs: 150 },
-    )
-    await clickSelector(connection, "button:has-text('完成进度')")
-    const stepDone = await waitForCondition(
-      '进度 Toast 原位切换为完成态',
-      async () => {
-        const state = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-        return state?.toast?.key === 'demo-progress' &&
-          state?.toast?.kind === 'success' &&
-          String(state?.toast?.text ?? '').includes('示例任务已完成')
-          ? state
-          : null
-      },
-      { timeoutMs: 15_000, intervalMs: 150 },
-    )
-    const progressInstance1 = step1.toast.instance
-    const progressInstance2 = step2.toast.instance
-    const progressInstanceDone = stepDone.toast.instance
-    const progressShift = Math.abs((stepDone.panelY ?? 0) - (beforeProgress.panelY ?? 0))
-    report.details.progressToast = {
-      instances: [progressInstance1, progressInstance2, progressInstanceDone],
-      progressShift,
-    }
-    report.checks.toastProgressInPlace =
-      Boolean(progressInstance1) &&
-      progressInstance1 === progressInstance2 &&
-      progressInstance1 === progressInstanceDone &&
-      progressShift === 0
-
-    await waitForCondition(
-      '进度完成态悬浮 Toast 自动消失',
-      async () => {
-        const state = await evaluate(connection, LAYOUT_AND_TOAST_EXPRESSION)
-        return state?.toast === null ? state : null
-      },
-      { timeoutMs: 12_000, intervalMs: 200 },
-    )
-    report.checks.toastProgressAutoDismiss = true
-
-    const scrollBefore = await evaluate(connection, SCROLLBAR_STATE_EXPRESSION)
-    await evaluate(
-      connection,
-      `(() => { const box = document.querySelector('[data-demo-scroll="auto"]'); if (!box) return false; box.scrollTop = 180; box.scrollLeft = 140; return true; })()`,
-    )
-    const scrollAfter = await waitForCondition(
-      '全局自动悬浮滚动条双轴出现',
-      async () => {
-        const state = await evaluate(connection, SCROLLBAR_STATE_EXPRESSION)
-        const ok =
-          state?.overlayViewportPosition === 'fixed' &&
-          (state?.overlayThumbY?.height ?? 0) >= 24 &&
-          (state?.overlayThumbX?.width ?? 0) >= 24 &&
-          state?.overlayThumbY?.backgroundColor === state?.expectedAccent
-        return ok ? state : null
-      },
-      { timeoutMs: 10_000, intervalMs: 100 },
-    )
-    await waitForCondition(
-      '全局自动悬浮滚动条静止后自动淡出',
-      async () => {
-        const state = await evaluate(connection, SCROLLBAR_STATE_EXPRESSION)
-        return state?.overlayViewportPosition === null ? state : null
-      },
-      { timeoutMs: 10_000, intervalMs: 150 },
-    )
-    report.details.overlayScrollbar = { scrollBefore, scrollAfter }
-    report.checks.scrollbarZeroTrackOccupancy =
-      scrollBefore.pageGutter !== 'stable' &&
-      scrollBefore.autoBox?.trackX === 0 &&
-      scrollBefore.autoBox?.trackY === 0 &&
-      scrollBefore.managedBox?.trackX === 0 &&
-      scrollBefore.managedBox?.trackY === 0
-    report.checks.scrollbarAutoOverlayDualAxis =
-      scrollAfter.overlayViewportPosition === 'fixed' &&
-      (scrollAfter.overlayThumbY?.height ?? 0) >= 24 &&
-      (scrollAfter.overlayThumbX?.width ?? 0) >= 24 &&
-      scrollAfter.overlayThumbY?.backgroundColor === scrollAfter.expectedAccent
-    report.checks.scrollbarAutoFade = true
-    report.checks.scrollbarManagedAlwaysVisible =
-      (scrollBefore.managedThumbY?.height ?? 0) >= 24 &&
-      scrollBefore.managedThumbY?.backgroundColor === scrollBefore.expectedAccent
-
-    await clickSelector(connection, "button[role='tab']:has-text('主题配色')")
-    const swatchAlign = await evaluate(connection, THEME_SWATCH_ALIGN_EXPRESSION)
-    report.details.themeSwatchAlign = swatchAlign
-    report.checks.themeSwatchesUniformHeight =
-      swatchAlign?.count >= 10 && swatchAlign.maxHeight - swatchAlign.minHeight <= 2
     const themeBefore = await evaluate(connection, APPEARANCE_STATE_EXPRESSION)
     await clickSelector(connection, "[data-theme-preset='sakura-night']")
     const themeSwitched = await waitForCondition(
@@ -592,7 +539,8 @@ async function runVerification(options) {
     await captureScreenshot(connection, path.join(session.evidenceDir, 'ui-light-theme.png'))
     report.checks.themePresetSwitch = true
 
-    await clickSelector(connection, "button[role='tab']:has-text('壁纸')")
+    // 3. 壁纸多预设与窄视口取景弹窗校验
+    await clickSelector(connection, "button[data-settings-nav='wallpaper']")
     await clickSelector(connection, "[data-wallpaper-preset='builtin-aurora-ribbon']")
     const wpEnabled = await waitForCondition(
       '切换并启用多预设壁纸生效',
@@ -669,6 +617,22 @@ async function runVerification(options) {
     report.details.appearance = { themeBefore, themeSwitched, wpEnabled, zoomedEditor, wpSaved }
     report.checks.wallpaperPresetAndZoom = true
 
+    // 4. 运行概览与数据面板可见
+    await clickSelector(connection, "button[data-settings-nav='overview']")
+    const overviewReady = await waitForCondition(
+      '运行概览与数据面板挂载',
+      async () => {
+        const ok = await evaluate(
+          connection,
+          `Boolean(document.querySelector('[data-settings-panel="overview"][data-settings-panel-active="true"] [data-testid="overview-settings-panel"]'))`,
+        )
+        return ok === true ? true : null
+      },
+      { timeoutMs: 10_000, intervalMs: 150 },
+    )
+    report.checks.overviewPanelMounted = overviewReady === true
+
+    // 5. 强刷页面校验连接配置 + 主题 + 壁纸全部持久化回环
     const uncaughtBeforeReload = await evaluate(connection, UNCAUGHT_ERRORS_EXPRESSION)
     await reload(connection, { ignoreCache: true })
     await waitForCondition(
@@ -679,18 +643,22 @@ async function runVerification(options) {
       },
       { timeoutMs: 60_000, intervalMs: 200 },
     )
-    await clickSelector(connection, "button[aria-label='设置']")
-    await clickSelector(connection, "button[role='tab']:has-text('示例设置')")
-    const persisted = await waitForCondition(
-      '刷新后示例设置持久化',
+    await clickSelector(connection, "button[aria-label='打开设置']")
+    await clickSelector(connection, "button[data-settings-nav='connection']")
+    const persistedConn = await waitForCondition(
+      '刷新后调度连接配置持久化并自动重连',
       async () => {
-        const state = await evaluate(connection, MESSAGE_INPUT_STATE_EXPRESSION)
-        return state?.visible === true && state?.value === SMOKE_MESSAGE ? state : null
+        const state = await evaluate(connection, CONNECTION_PANEL_STATE_EXPRESSION)
+        return state?.visible === true &&
+          state?.url === mockScheduler.url &&
+          state?.connectionStatus === 'connected'
+          ? state
+          : null
       },
       { timeoutMs: 20_000, intervalMs: 150 },
     )
     const appearanceAfterReload = await evaluate(connection, APPEARANCE_STATE_EXPRESSION)
-    report.checks.settingsPersistedAfterReload = true
+    report.checks.connectionPersistedAfterReload = true
     report.checks.appearancePersistedAfterReload =
       appearanceAfterReload.themePreset === 'sakura-night' &&
       appearanceAfterReload.themeMode === 'dark' &&
@@ -700,7 +668,7 @@ async function runVerification(options) {
         appearanceAfterReload.wallpaperTransform &&
           !appearanceAfterReload.wallpaperTransform.includes('scale(1.05)'),
       )
-    report.details.settingsPersisted = persisted
+    report.details.persistedConn = persistedConn
     report.details.appearanceAfterReload = appearanceAfterReload
 
     const uncaughtAfterReload = await evaluate(connection, UNCAUGHT_ERRORS_EXPRESSION)
@@ -711,7 +679,7 @@ async function runVerification(options) {
     ]
     report.checks.noUncaughtErrors = report.uncaughtErrors.length === 0
 
-    report.consoleErrors = diagnostics.consoleErrors.slice()
+    report.consoleErrors = diagnostics.consoleErrors.filter((line) => !isKnownConsoleNoise(line))
     report.checks.noConsoleErrors = report.consoleErrors.length === 0
 
     const screenshotBytes = await captureScreenshot(connection, path.join(session.evidenceDir, SCREENSHOT_NAME))
@@ -729,6 +697,8 @@ async function runVerification(options) {
     connection = null
     await browser.close()
     browser = null
+    await mockScheduler.close()
+    mockScheduler = null
 
     await session.stopAll()
     await session.assertTrackedPortsClosed()
@@ -754,6 +724,7 @@ async function runVerification(options) {
     diagnostics?.dispose()
     connection?.close()
     if (browser) await browser.close()
+    if (mockScheduler) await mockScheduler.close()
     await session.close({ keepDir: keepOnFailure, verifyPorts: false })
   }
 }

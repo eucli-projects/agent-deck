@@ -1,0 +1,176 @@
+// DeckStore 状态快照类型、默认工厂与纯工具函数。
+
+import type { ComposerImageAttachment, ComposerInterjectionItem } from '../ui/composer/types'
+import type { ImageViewerItem } from '../ui/dialogs/ImageDialog'
+import type { MermaidViewerItem } from '../ui/dialogs/MermaidDialog'
+import type { PluginInstallStateView, StorePluginView } from '../ui/settings/pluginTypes'
+import type { SchedulerHealthView } from '../ui/settings/SchedulerConnectionPanel'
+import type { SessionTimelineState } from './eventHelpers'
+import { SchedulerApiError, type SchedulerTimeouts } from './httpClient'
+import {
+  defaultPersistedDesksState,
+  normalizePersistedDesks,
+  normalizePersistedScheduler,
+} from './mappers'
+import {
+  DEFAULT_SCHEDULER_URL,
+  type OptionDescriptor,
+  type PermissionPolicy,
+  type PersistedDesksState,
+  type PluginSummary,
+  type SchedulerConnectionConfig,
+} from './types'
+
+export type NewSessionDialogState = {
+  open: boolean
+  pluginId: string
+  cwd: string
+  permissionPolicy: PermissionPolicy
+  options: Record<string, unknown>
+  probedOptions: OptionDescriptor[]
+  probingOptions: boolean
+  creating: boolean
+  error: string
+}
+
+export type DeckStoreSnapshot = {
+  connection: SchedulerConnectionConfig
+  health: SchedulerHealthView
+  connectionBusy: { saving: boolean; testing: boolean; disconnecting: boolean }
+  plugins: PluginSummary[]
+  pluginSchemasById: Record<string, Record<string, unknown>>
+  selectedPluginId: string
+  pluginsLoading: boolean
+  pluginSaving: boolean
+  togglingPluginId: string
+  pluginsError: string
+  storeDialogOpen: boolean
+  storePlugins: StorePluginView[]
+  storeCatalogUpdatedAt: string
+  storeLoading: boolean
+  storeError: string
+  installStates: Record<string, PluginInstallStateView>
+  sessionsById: Record<string, SessionTimelineState>
+  sessionOrder: string[]
+  activeSessionId: string
+  loadingSessionId: string
+  unreadCompletedIds: ReadonlySet<string>
+  desks: PersistedDesksState
+  draftBySessionId: Record<string, string>
+  attachmentsBySessionId: Record<string, ComposerImageAttachment[]>
+  interjectionsBySessionId: Record<string, ComposerInterjectionItem[]>
+  sendingSessionIds: ReadonlySet<string>
+  submittingPermissions: Record<string, string>
+  submittingElicitations: ReadonlySet<string>
+  newSessionDialog: NewSessionDialogState
+  imageViewer: { open: boolean; items: ImageViewerItem[]; index: number }
+  mermaidViewer: { open: boolean; items: MermaidViewerItem[]; index: number }
+}
+
+export type DeckStoreNotifyKind = 'info' | 'success' | 'warning' | 'error'
+
+export type DeckStoreOptions = {
+  initialConnection?: Partial<SchedulerConnectionConfig>
+  initialDesks?: unknown
+  clientVersion?: string
+  fetchImpl?: typeof fetch
+  timeouts?: SchedulerTimeouts
+  persistScheduler?: (config: SchedulerConnectionConfig) => Promise<void> | void
+  persistDesks?: (desks: PersistedDesksState) => Promise<void> | void
+  notify?: (message: string, kind?: DeckStoreNotifyKind) => void
+}
+
+export function storeErrorText(error: unknown, fallback: string): string {
+  if (error instanceof SchedulerApiError) return error.message
+  return String((error as { message?: string })?.message || error || fallback)
+}
+
+export function defaultNewSessionDialog(): NewSessionDialogState {
+  return {
+    open: false,
+    pluginId: '',
+    cwd: '.',
+    permissionPolicy: 'manual',
+    options: {},
+    probedOptions: [],
+    probingOptions: false,
+    creating: false,
+    error: '',
+  }
+}
+
+export function createInitialDeckSnapshot(options: DeckStoreOptions): DeckStoreSnapshot {
+  const clientVersion = options.clientVersion ?? '0.1.0'
+  const connection = normalizePersistedScheduler({
+    url: options.initialConnection?.url ?? DEFAULT_SCHEDULER_URL,
+    apiKey: options.initialConnection?.apiKey ?? '',
+  })
+  const desks = options.initialDesks
+    ? normalizePersistedDesks(options.initialDesks)
+    : defaultPersistedDesksState()
+
+  return {
+    connection,
+    health: { status: 'disconnected', clientVersion },
+    connectionBusy: { saving: false, testing: false, disconnecting: false },
+    plugins: [],
+    pluginSchemasById: {},
+    selectedPluginId: '',
+    pluginsLoading: false,
+    pluginSaving: false,
+    togglingPluginId: '',
+    pluginsError: '',
+    storeDialogOpen: false,
+    storePlugins: [],
+    storeCatalogUpdatedAt: '',
+    storeLoading: false,
+    storeError: '',
+    installStates: {},
+    sessionsById: {},
+    sessionOrder: [],
+    activeSessionId: '',
+    loadingSessionId: '',
+    unreadCompletedIds: new Set<string>(),
+    desks,
+    draftBySessionId: {},
+    attachmentsBySessionId: {},
+    interjectionsBySessionId: {},
+    sendingSessionIds: new Set<string>(),
+    submittingPermissions: {},
+    submittingElicitations: new Set<string>(),
+    newSessionDialog: defaultNewSessionDialog(),
+    imageViewer: { open: false, items: [], index: 0 },
+    mermaidViewer: { open: false, items: [], index: 0 },
+  }
+}
+
+export function buildDefaultOptionsMap(descriptors: readonly OptionDescriptor[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const desc of descriptors) {
+    if (desc.current_value !== undefined && desc.current_value !== null) {
+      out[desc.id] = desc.current_value
+    } else if (desc.default_value !== undefined && desc.default_value !== null) {
+      out[desc.id] = desc.default_value
+    }
+  }
+  return out
+}
+
+export function findPermissionOptionKind(
+  timeline: SessionTimelineState | undefined,
+  requestId: string,
+  optionId: string,
+): string {
+  const pending = timeline?.snapshot.pending_permissions.find((p) => p.request_id === requestId)
+  const fromPending = pending?.options.find((opt) => opt.id === optionId)
+  if (fromPending) return fromPending.kind
+  for (const msg of timeline?.messages ?? []) {
+    for (const block of msg.blocks ?? []) {
+      if (block.kind === 'permission' && block.permission.requestId === requestId) {
+        const found = block.permission.options.find((opt) => opt.id === optionId)
+        if (found) return found.kind
+      }
+    }
+  }
+  return 'allow_once'
+}

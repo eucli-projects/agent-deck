@@ -210,3 +210,57 @@ func TestWebSocketAuthAndRpcRoundTrip(t *testing.T) {
 		t.Fatal("expected unknown method to fail")
 	}
 }
+
+func TestSettingsSchedulerAndDesksCompatibilityAndPartialPatch(t *testing.T) {
+	dir := t.TempDir()
+	// 写入旧版 settings.json（不含 scheduler / desks 字段），验证 100% 向后兼容。
+	legacy := `{"schemaVersion":1,"dataVersion":1,"message":"legacy-msg","updatedAt":"2026-12-01T00:00:00Z"}`
+	if err := os.WriteFile(filepath.Join(dir, settingsFile), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("FW_APP_DATA_DIR", dir)
+	svc, err := newService()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ensureReady(); err != nil {
+		t.Fatalf("ensureReady failed on legacy settings: %v", err)
+	}
+
+	loaded, err := svc.readSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Message != "legacy-msg" || len(loaded.Scheduler) != 0 || len(loaded.Desks) != 0 {
+		t.Fatalf("unexpected legacy read: %+v", loaded)
+	}
+
+	// 局部写入 scheduler，保留既有 message，且不得写坏旧字段。
+	schedulerRaw := json.RawMessage(`{"url":"http://127.0.0.1:9380","apiKey":"secret-k"}`)
+	afterScheduler, err := svc.updateSettings(settingsPatch{Scheduler: schedulerRaw})
+	if err != nil {
+		t.Fatalf("save scheduler failed: %v", err)
+	}
+	if afterScheduler.Message != "legacy-msg" || len(afterScheduler.Desks) != 0 {
+		t.Fatalf("unexpected state after scheduler save: %+v", afterScheduler)
+	}
+
+	// 再局部写入 desks，必须保留已保存的 scheduler。
+	desksRaw := json.RawMessage(`{"activeDeskId":"desk-default","spaces":{"desks":[{"id":"desk-default","name":"默认桌面","color":"","items":[],"createdAt":1,"updatedAt":1}]}}`)
+	afterDesks, err := svc.updateSettings(settingsPatch{Desks: desksRaw})
+	if err != nil {
+		t.Fatalf("save desks failed: %v", err)
+	}
+	if string(afterDesks.Scheduler) == "" || string(afterDesks.Desks) == "" || afterDesks.Message != "legacy-msg" {
+		t.Fatalf("expected scheduler + desks + message preserved: %+v", afterDesks)
+	}
+
+	// 非对象载荷必须快速失败，不静默污染持久化文件。
+	if _, err := svc.updateSettings(settingsPatch{Scheduler: json.RawMessage(`"not-an-object"`)}); err == nil {
+		t.Fatal("expected non-object scheduler patch to fail")
+	}
+	if _, err := svc.updateSettings(settingsPatch{Desks: json.RawMessage(`[1,2,3]`)}); err == nil {
+		t.Fatal("expected non-object desks patch to fail")
+	}
+}

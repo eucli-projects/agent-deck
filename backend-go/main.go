@@ -52,6 +52,8 @@ type appSettings struct {
 	Message       string          `json:"message"`
 	Theme         json.RawMessage `json:"theme,omitempty"`
 	Wallpaper     json.RawMessage `json:"wallpaper,omitempty"`
+	Scheduler     json.RawMessage `json:"scheduler,omitempty"`
+	Desks         json.RawMessage `json:"desks,omitempty"`
 	UpdatedAt     string          `json:"updatedAt"`
 }
 
@@ -59,6 +61,8 @@ type settingsPatch struct {
 	Message   *string         `json:"message"`
 	Theme     json.RawMessage `json:"theme"`
 	Wallpaper json.RawMessage `json:"wallpaper"`
+	Scheduler json.RawMessage `json:"scheduler"`
+	Desks     json.RawMessage `json:"desks"`
 }
 
 type metaDoc struct {
@@ -333,17 +337,42 @@ func (svc *service) updateSettings(patch settingsPatch) (appSettings, error) {
 	if strings.TrimSpace(current.Message) == "" {
 		current.Message = defaultMessage
 	}
-	if len(patch.Theme) > 0 && string(patch.Theme) != "null" {
+	if hasNonNullJSON(patch.Theme) {
 		current.Theme = patch.Theme
 	}
-	if len(patch.Wallpaper) > 0 && string(patch.Wallpaper) != "null" {
+	if hasNonNullJSON(patch.Wallpaper) {
 		current.Wallpaper = patch.Wallpaper
+	}
+	if hasNonNullJSON(patch.Scheduler) {
+		if err := validateJSONObjectField("scheduler", patch.Scheduler); err != nil {
+			return appSettings{}, err
+		}
+		current.Scheduler = patch.Scheduler
+	}
+	if hasNonNullJSON(patch.Desks) {
+		if err := validateJSONObjectField("desks", patch.Desks); err != nil {
+			return appSettings{}, err
+		}
+		current.Desks = patch.Desks
 	}
 	current.UpdatedAt = nowText()
 	if err := writeJSON(filepath.Join(svc.dataDir, settingsFile), current); err != nil {
 		return appSettings{}, err
 	}
 	return current, nil
+}
+
+func hasNonNullJSON(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	return len(trimmed) > 0 && trimmed != "null"
+}
+
+func validateJSONObjectField(name string, raw json.RawMessage) error {
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return fmt.Errorf("invalid %s payload: must be a JSON object", name)
+	}
+	return nil
 }
 
 func writeReady(port int) error {

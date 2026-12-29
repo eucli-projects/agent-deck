@@ -273,7 +273,7 @@ export function checkMainWindowHandles(mainWindowHandles) {
 const READY_EXPRESSION = `(() => {
   const main = document.querySelector('main[data-backend-phase]')
   const phase = main ? main.getAttribute('data-backend-phase') : null
-  const settingsBtn = document.querySelector("button[aria-label='设置']")
+  const settingsBtn = document.querySelector("button[aria-label='打开设置']")
   return { ready: phase === 'ready' && !!settingsBtn, phase, hasSettingsButton: !!settingsBtn }
 })()`
 

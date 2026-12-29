@@ -402,8 +402,8 @@ async function waitForDesktopReady(cdpPort, proc, label) {
     )
     let uiOverrideFlow = null
     if (label === 'desktop-alpha') {
-      await clickSelector(conn, "button[aria-label='设置']")
-      await clickSelector(conn, "button[role='tab']:has-text('数据')")
+      await clickSelector(conn, "button[aria-label='打开设置']")
+      await clickSelector(conn, "button[data-settings-nav='overview']")
       const dataTabState = await evaluate(
         conn,
         `(() => {
@@ -412,13 +412,18 @@ async function waitForDesktopReady(cdpPort, proc, label) {
           return { pickDisabled: Boolean(btn?.disabled), hintText: (hint?.textContent || '').trim() }
         })()`,
       )
+      await clickSelector(conn, "button[data-settings-nav='connection']")
       await clickSelector(conn, '[data-launch-overrides-badge="true"]')
       const overviewAfterBadge = await evaluate(
         conn,
         `(() => {
-          const activeTab = document.querySelector('button[role="tab"][aria-selected="true"]')
+          const activeNav = document.querySelector('button[data-settings-nav][aria-current="page"]')
           const panel = document.querySelector('[data-launch-overrides-panel="true"]')
-          return { activeTabText: (activeTab?.textContent || '').trim(), hasOverridesPanel: Boolean(panel) }
+          return {
+            activeNavId: activeNav ? activeNav.getAttribute('data-settings-nav') : null,
+            activeTabText: (activeNav?.textContent || '').trim(),
+            hasOverridesPanel: Boolean(panel),
+          }
         })()`,
       )
       uiOverrideFlow = { dataTabState, overviewAfterBadge }
@@ -499,9 +504,9 @@ async function verifyDesktopIsolation(session, sourceAppDir) {
     `desktop-alpha 数据页未禁用选择数据目录按钮：${JSON.stringify(readyA.uiOverrideFlow)}`,
   )
   assert(
-    readyA.uiOverrideFlow?.overviewAfterBadge?.activeTabText === '概览' &&
+    readyA.uiOverrideFlow?.overviewAfterBadge?.activeNavId === 'overview' &&
       readyA.uiOverrideFlow?.overviewAfterBadge?.hasOverridesPanel === true,
-    `desktop-alpha 点击顶栏覆写徽章未切回概览页：${JSON.stringify(readyA.uiOverrideFlow)}`,
+    `desktop-alpha 点击顶栏覆写徽章未切回运行概览与数据页：${JSON.stringify(readyA.uiOverrideFlow)}`,
   )
   assert(!samePath(statusB.defaultDataDir, statusB.dataDir), `desktop-beta defaultDataDir 不应被覆写目录顶替：${statusB.defaultDataDir}`)
   assert(readyB.badgeCount >= 3, `desktop-beta 顶栏未渲染非默认覆写徽章：badgeCount=${readyB.badgeCount}`)
