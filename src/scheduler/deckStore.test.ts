@@ -1,0 +1,321 @@
+import { describe, expect, it, vi } from 'vitest'
+import { deskSessionRowId } from '../ui/desk/model'
+import { createDeckStore } from './deckStore'
+import type { PluginSummary, SchedulerEvent, SessionDetail } from './types'
+
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makePlugin(overrides: Partial<PluginSummary> = {}): PluginSummary {
+  return {
+    id: 'codex-agent',
+    name: 'Codex Agent',
+    description: 'Codex 调度插件',
+    version: '1.0.0',
+    enabled: true,
+    running: true,
+    health: { status: 'ready' },
+    capabilities: {
+      resume: true,
+      multimodalImage: true,
+      steering: true,
+      elicitation: true,
+      configOptions: true,
+      commands: false,
+      plan: true,
+      usage: true,
+    },
+    options: [
+      {
+        id: 'model',
+        name: '模型',
+        category: 'model',
+        option_type: 'select',
+        choices: [{ value: 'gpt-5', label: 'GPT-5' }],
+        default_value: 'gpt-5',
+      },
+    ],
+    user_config: {},
+    ...overrides,
+  }
+}
+
+function makeSession(id: string, state: SessionDetail['snapshot']['state'] = 'idle'): SessionDetail {
+  return {
+    record: {
+      id,
+      plugin_id: 'codex-agent',
+      cwd: '/repo/project',
+      state,
+      options: { model: 'gpt-5' },
+      permission_policy: 'manual',
+      idle_ttl_secs: 600,
+      last_seq: 0,
+      created_at: '2026-12-29T10:00:00.000Z',
+      updated_at: '2026-12-29T10:00:00.000Z',
+      last_activity_at: '2026-12-29T10:00:00.000Z',
+    },
+    snapshot: {
+      state,
+      last_seq: 0,
+      assistant_chars: 0,
+      assistant_text_preview: '',
+      active_tools: [],
+      plan: [],
+      pending_permissions: [],
+      pending_elicitation: null,
+      options: [],
+      usage: {},
+      last_error: null,
+    },
+    queued_prompts: 0,
+  }
+}
+
+function createControllableSseStream() {
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null
+  const encoder = new TextEncoder()
+  const stream = new ReadableStream<Uint8Array>({
+    start(ctrl) {
+      controller = ctrl
+    },
+  })
+  return {
+    stream,
+    pushEvent(ev: SchedulerEvent) {
+      controller?.enqueue(encoder.encode(`id: ${ev.seq}\nevent: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`))
+    },
+    close() {
+      controller?.close()
+    },
+  }
+}
+
+describe('DeckStore 调度状态与交互编排', () => {
+  it('连接测试验证 Bearer 鉴权，保存配置后同步插件/会话并支持新建会话、流式事件、插话与审批', async () => {
+    const sse = createControllableSseStream()
+    const persistedSchedulers: unknown[] = []
+    const persistedDesks: unknown[] = []
+    const sentBodies: Record<string, unknown> = {}
+
+    const handlers: Array<{
+      match: (method: string, url: string) => boolean
+      run: (body?: unknown) => Response
+    }> = [
+      { match: (m, u) => m === 'GET' && u.endsWith('/v1/plugins'), run: () => jsonRes({ plugins: [makePlugin()] }) },
+      { match: (_, u) => u.includes('/v1/plugins/codex-agent?probe_options=true'), run: () => jsonRes({ plugin: makePlugin(), options: makePlugin().options }) },
+      { match: (m, u) => m === 'GET' && u.endsWith('/v1/sessions'), run: () => jsonRes({ sessions: [] }) },
+      { match: (m, u) => m === 'POST' && u.endsWith('/v1/sessions'), run: (b) => { sentBodies.createSession = b; return jsonRes(makeSession('sess-new'), 201) } },
+      { match: (_, u) => u.includes('/v1/sessions/sess-new/stream'), run: () => new Response(sse.stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }) },
+      { match: (_, u) => u.endsWith('/v1/sessions/sess-new/prompts'), run: (b) => { sentBodies.prompt = b; return jsonRes({ turn: 1, queued: false, position: 0 }, 202) } },
+      { match: (_, u) => u.endsWith('/v1/sessions/sess-new/steer'), run: (b) => { sentBodies.steer = b; return jsonRes({ turn: 1, outcome: 'injected' }) } },
+      { match: (_, u) => u.endsWith('/v1/sessions/sess-new/permissions/perm-9'), run: (b) => { sentBodies.permission = b; return jsonRes({ answered: true, request_id: 'perm-9' }) } },
+      { match: (_, u) => u.endsWith('/v1/sessions/sess-new/cancel'), run: () => { sentBodies.cancel = true; return jsonRes({ cancelled: true }) } },
+    ]
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      if (url.endsWith('/health')) {
+        return jsonRes({ status: 'ok', service: 'eucli-agent-scheduler', version: '0.6.0', active_sessions: 0, installed_plugins: 1 })
+      }
+      if (headers.Authorization !== 'Bearer valid-key') {
+        return jsonRes({ error: { code: 'unauthorized', message: 'invalid bearer token' } }, 401)
+      }
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined
+      const route = handlers.find((h) => h.match(method, url))
+      return route ? route.run(parsedBody) : jsonRes({ error: { code: 'not_found', message: `unhandled ${method} ${url}` } }, 404)
+    })
+
+    const store = createDeckStore({
+      fetchImpl: fetchMock,
+      persistScheduler: (cfg) => {
+        persistedSchedulers.push(cfg)
+      },
+      persistDesks: (desks) => {
+        persistedDesks.push(desks)
+      },
+    })
+
+    // 错误密钥测试应暴露 401 异常
+    const badOk = await store.testConnection({ url: 'http://127.0.0.1:9380', apiKey: 'bad-key' })
+    expect(badOk).toBe(false)
+    expect(store.getSnapshot().health.status).toBe('error')
+
+    // 正确密钥保存并自动连通
+    const savedOk = await store.saveConnection({ url: 'http://127.0.0.1:9380', apiKey: 'valid-key' })
+    expect(savedOk).toBe(true)
+    expect(persistedSchedulers).toEqual([{ url: 'http://127.0.0.1:9380', apiKey: 'valid-key' }])
+    expect(store.getSnapshot().plugins).toHaveLength(1)
+
+    // 打开新建会话并创建
+    store.openNewSessionDialog()
+    store.updateNewSessionDraft({ cwd: '/repo/project', permissionPolicy: 'auto_approve_reads' })
+    const created = await store.createNewSession()
+    expect(created?.record.id).toBe('sess-new')
+    expect(sentBodies.createSession).toMatchObject({
+      plugin_id: 'codex-agent',
+      cwd: '/repo/project',
+      permission_policy: 'auto_approve_reads',
+    })
+    expect(store.getSnapshot().activeSessionId).toBe('sess-new')
+
+    // 发送首条消息
+    store.setComposerDraft('sess-new', '分析代码结构')
+    await store.sendMessage('sess-new')
+    expect(sentBodies.prompt).toMatchObject({
+      blocks: [{ type: 'text', text: '分析代码结构' }],
+      queue: true,
+    })
+
+    // 推入运行中 SSE 事件并触发运行中插话
+    sse.pushEvent({
+      v: 1,
+      seq: 1,
+      ts: '2026-12-29T10:00:01.000Z',
+      session_id: 'sess-new',
+      turn: 1,
+      type: 'turn.started',
+      prompt: '分析代码结构',
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.getSnapshot().sessionsById['sess-new'].snapshot.state).toBe('running')
+
+    store.setComposerDraft('sess-new', '顺便检查单测')
+    await store.sendMessage('sess-new')
+    expect(sentBodies.steer).toMatchObject({
+      blocks: [{ type: 'text', text: '顺便检查单测' }],
+    })
+
+    // 推入权限请求并点击拒绝选项 -> allow: false
+    sse.pushEvent({
+      v: 1,
+      seq: 2,
+      ts: '2026-12-29T10:00:02.000Z',
+      session_id: 'sess-new',
+      turn: 1,
+      type: 'permission.requested',
+      request_id: 'perm-9',
+      title: '删除临时目录',
+      options: [
+        { id: 'allow-1', name: '允许', kind: 'allow_once' },
+        { id: 'deny-1', name: '拒绝', kind: 'reject_once' },
+      ],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    await store.respondPermission('perm-9', 'deny-1', 'sess-new')
+    expect(sentBodies.permission).toEqual({ allow: false, option_id: 'deny-1' })
+
+    // 停止会话
+    await store.cancelActiveTurn('sess-new')
+    expect(sentBodies.cancel).toBe(true)
+
+    // 多桌面分组与拖拽持久化
+    store.createGroup()
+    const groupItem = store
+      .getSnapshot()
+      .desks.spaces.desks[0].items.find((item) => item.type === 'group')
+    expect(groupItem?.type).toBe('group')
+    if (groupItem?.type === 'group') {
+      store.moveUnitToGroupEnd(deskSessionRowId('sess-new'), groupItem.group.id)
+      const movedGroup = store
+        .getSnapshot()
+        .desks.spaces.desks[0].items.find((item) => item.type === 'group')
+      expect(movedGroup?.type === 'group' && movedGroup.group.sessionIds).toEqual(['sess-new'])
+    }
+    expect(persistedDesks.length).toBeGreaterThan(0)
+
+    store.disconnect()
+    expect(store.getSnapshot().health.status).toBe('disconnected')
+    expect(store.getSnapshot().connection.apiKey).toBe('valid-key')
+    sse.close()
+    store.dispose()
+  })
+
+  it('支持商店安装、离线 ZIP Schema 缓存、插件启停配置、五类提问提交与后台完成红点清理', async () => {
+    const sseBg = createControllableSseStream()
+    const captured: Record<string, unknown> = {}
+    const installedPlugin = makePlugin({ id: 'claude-agent', name: 'Claude Agent', version: '1.1.0' })
+
+    const routes: Array<{ match: (m: string, u: string) => boolean; run: (b?: unknown) => Response }> = [
+      { match: (_, u) => u.endsWith('/health'), run: () => jsonRes({ status: 'ok', service: 'eucli-agent-scheduler', version: '0.6.0', active_sessions: 2, installed_plugins: 1 }) },
+      { match: (m, u) => m === 'GET' && u.endsWith('/v1/plugins'), run: () => jsonRes({ plugins: [makePlugin()] }) },
+      { match: (_, u) => u.endsWith('/v1/store/plugins'), run: () => jsonRes({ catalog: { schemaVersion: 1, updatedAt: '2026-12-29T00:00:00Z', plugins: [] }, plugins: [{ id: 'claude-agent', name: 'Claude Agent', description: 'Anthropic', versions: [{ version: '1.1.0', publishedAt: '2026-12-29T00:00:00Z', schedulerCompatibility: '^0.6', protocolVersion: 1, capabilities: installedPlugin.capabilities, artifacts: [{ os: 'windows', arch: 'x86_64', url: 'https://example.com/p.zip', sha256: 'a'.repeat(64), sizeBytes: 1024 }] }], update_available: false, compatible_latest_version: '1.1.0' }] }) },
+      { match: (_, u) => u.endsWith('/v1/plugins/claude-agent/install'), run: () => jsonRes({ result: { plugin_id: 'claude-agent', version: '1.1.0', current: { pluginId: 'claude-agent', version: '1.1.0', source: 'store', installedAt: '2026-12-29T00:00:00Z', updatedAt: '2026-12-29T00:00:00Z' }, manifest: { protocolVersion: 1, id: 'claude-agent', name: 'Claude Agent', description: '', version: '1.1.0', schedulerCompatibility: '^0.6', hosting: { resident: true, start: 'lazy', restart: 'on-failure', stopTimeoutMs: 5000 }, binaries: [], capabilities: installedPlugin.capabilities, configSchema: { type: 'object', properties: { region: { type: 'string', title: '区域' } } } }, state: { pluginId: 'claude-agent', operationId: 'op1', action: 'install', stage: 'completed', cancellable: false, startedAt: '2026-12-29T00:00:00Z', updatedAt: '2026-12-29T00:00:00Z' } }, plugin: installedPlugin }) },
+      { match: (_, u) => u.endsWith('/v1/plugins/claude-agent/disable'), run: () => jsonRes({ plugin: { ...installedPlugin, enabled: false, health: { status: 'disabled' } } }) },
+      { match: (_, u) => u.endsWith('/v1/plugins/claude-agent/config'), run: (b) => { captured.config = b; return jsonRes({ plugin: { ...installedPlugin, user_config: { region: 'us' } } }) } },
+      { match: (m, u) => m === 'GET' && u.endsWith('/v1/sessions'), run: () => jsonRes({ sessions: [makeSession('s-fg'), makeSession('s-bg', 'running')] }) },
+      { match: (_, u) => u.includes('/v1/sessions/s-fg/events'), run: () => jsonRes({ events: [] }) },
+      { match: (_, u) => u.includes('/v1/sessions/s-bg/events'), run: () => jsonRes({ events: [] }) },
+      { match: (_, u) => u.includes('/v1/sessions/s-fg/stream'), run: () => new Response(createControllableSseStream().stream, { status: 200 }) },
+      { match: (_, u) => u.includes('/v1/sessions/s-bg/stream'), run: () => new Response(sseBg.stream, { status: 200 }) },
+      { match: (_, u) => u.endsWith('/v1/sessions/s-bg/elicitations/elic-5'), run: (b) => { captured.elicitation = b; return jsonRes({ answered: true, request_id: 'elic-5', status: 'submitted' }) } },
+    ]
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined
+      const hit = routes.find((r) => r.match(method, url))
+      return hit ? hit.run(body) : jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl: fetchMock,
+    })
+
+    await store.connectAndSync()
+    await store.refreshStore()
+    expect(store.getSnapshot().storePlugins[0]?.id).toBe('claude-agent')
+
+    await store.installStorePlugin('claude-agent', '1.1.0')
+    expect(store.getSnapshot().pluginSchemasById['claude-agent']).toBeTruthy()
+    await store.togglePluginEnabled('claude-agent', false)
+    expect(store.getSnapshot().plugins.find((p) => p.id === 'claude-agent')?.enabled).toBe(false)
+    await store.savePluginConfig('claude-agent', { region: 'us' })
+    expect(captured.config).toEqual({ config: { region: 'us' } })
+
+    // 切到 s-bg 挂载 SSE，再切回 s-fg，让 s-bg 在后台收到 turn.finished 点亮完成红点
+    await store.selectSession('s-bg')
+    await store.selectSession('s-fg')
+    sseBg.pushEvent({
+      v: 1,
+      seq: 1,
+      ts: '2026-12-29T10:01:00.000Z',
+      session_id: 's-bg',
+      turn: 1,
+      type: 'turn.finished',
+      stop_reason: 'end_turn',
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(store.getSnapshot().unreadCompletedIds.has('s-bg')).toBe(true)
+
+    await store.selectSession('s-bg')
+    expect(store.getSnapshot().unreadCompletedIds.has('s-bg')).toBe(false)
+
+    // 提交结构化提问答案
+    await store.submitElicitation('elic-5', {
+      branch: 'main',
+      env: 'prod',
+      checks: ['lint', 'unit'],
+      confirm: true,
+      retries: 3,
+    }, 's-bg')
+    expect(captured.elicitation).toEqual({
+      status: 'submitted',
+      answers: { branch: 'main', env: 'prod', checks: ['lint', 'unit'], confirm: true, retries: 3 },
+    })
+
+    sseBg.close()
+    store.dispose()
+  })
+})
