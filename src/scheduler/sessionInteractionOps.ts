@@ -50,22 +50,31 @@ export function createSessionInteractionOps(
     attachments: readonly ComposerImageAttachment[],
     blocks: ReturnType<typeof buildPromptInputBlocks>,
   ): Promise<void> {
-    const item: ComposerInterjectionItem = {
-      id: `inj-${Date.now().toString(36)}`,
-      text: draft.trim(),
-      attachments: attachments.map((a) => ({ id: a.id, name: a.name })),
-      createdAt: Date.now(),
+    const result = await host.createClient().steerSession(sessionId, { blocks })
+    if (result.outcome === 'rejected') {
+      host.notify(result.reason || '当前回合暂不接受插话', 'warning')
+      return
     }
+    const queuedItem: ComposerInterjectionItem | null =
+      result.outcome === 'queued'
+        ? {
+            id: `inj-${Date.now().toString(36)}`,
+            text: draft.trim(),
+            attachments: attachments.map((a) => ({ id: a.id, name: a.name })),
+            createdAt: Date.now(),
+          }
+        : null
     host.setState((prev) => ({
       ...prev,
       draftBySessionId: { ...prev.draftBySessionId, [sessionId]: '' },
       attachmentsBySessionId: { ...prev.attachmentsBySessionId, [sessionId]: [] },
-      interjectionsBySessionId: {
-        ...prev.interjectionsBySessionId,
-        [sessionId]: [...(prev.interjectionsBySessionId[sessionId] ?? []), item],
-      },
+      interjectionsBySessionId: queuedItem
+        ? {
+            ...prev.interjectionsBySessionId,
+            [sessionId]: [...(prev.interjectionsBySessionId[sessionId] ?? []), queuedItem],
+          }
+        : prev.interjectionsBySessionId,
     }))
-    await host.createClient().steerSession(sessionId, { blocks })
   }
 
   async function dispatchPrompt(

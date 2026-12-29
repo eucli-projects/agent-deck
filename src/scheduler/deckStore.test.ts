@@ -318,4 +318,80 @@ describe('DeckStore 调度状态与交互编排', () => {
     sseBg.close()
     store.dispose()
   })
+
+  it('运行中插话请求失败或被拒绝时保留草稿与附件且不残留僵尸队列项，仅 queued 入队', async () => {
+    const sse = createControllableSseStream()
+    let steerMode: 'fail' | 'rejected' | 'queued' | 'injected' = 'fail'
+    const notices: Array<{ msg: string; kind?: string }> = []
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.6.0',
+          active_sessions: 1,
+          installed_plugins: 1,
+        })
+      }
+      if (method === 'GET' && url.endsWith('/v1/plugins')) return jsonRes({ plugins: [makePlugin()] })
+      if (method === 'GET' && url.endsWith('/v1/sessions')) return jsonRes({ sessions: [makeSession('s-run', 'running')] })
+      if (url.includes('/v1/sessions/s-run/events')) return jsonRes({ events: [] })
+      if (url.includes('/v1/sessions/s-run/stream')) return new Response(sse.stream, { status: 200 })
+      if (method === 'POST' && url.endsWith('/v1/sessions/s-run/steer')) {
+        if (steerMode === 'fail') {
+          return jsonRes({ error: { code: 'internal_error', message: '网络异常' } }, 500)
+        }
+        if (steerMode === 'rejected') {
+          return jsonRes({ outcome: 'rejected', reason: '工具执行中暂不可插话' })
+        }
+        if (steerMode === 'queued') {
+          return jsonRes({ outcome: 'queued' })
+        }
+        return jsonRes({ outcome: 'injected' })
+      }
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl: fetchMock,
+      notify: (msg, kind) => notices.push({ msg, kind }),
+    })
+
+    await store.connectAndSync()
+    await store.selectSession('s-run')
+
+    // 1. 插话接口 500 失败：保留草稿，队列必须为空
+    store.setComposerDraft('s-run', '重要插话不能丢')
+    await store.sendMessage('s-run')
+    expect(store.getSnapshot().draftBySessionId['s-run']).toBe('重要插话不能丢')
+    expect(store.getSnapshot().interjectionsBySessionId['s-run'] ?? []).toHaveLength(0)
+
+    // 2. 插话返回 rejected：保留草稿并给出提示，队列必须为空
+    steerMode = 'rejected'
+    await store.sendMessage('s-run')
+    expect(store.getSnapshot().draftBySessionId['s-run']).toBe('重要插话不能丢')
+    expect(store.getSnapshot().interjectionsBySessionId['s-run'] ?? []).toHaveLength(0)
+    expect(notices.some((n) => n.msg.includes('工具执行中暂不可插话'))).toBe(true)
+
+    // 3. 插话返回 injected：清空草稿且不残留待发送队列项
+    steerMode = 'injected'
+    await store.sendMessage('s-run')
+    expect(store.getSnapshot().draftBySessionId['s-run']).toBe('')
+    expect(store.getSnapshot().interjectionsBySessionId['s-run'] ?? []).toHaveLength(0)
+
+    // 4. 插话返回 queued：清空草稿并进入待发送队列
+    steerMode = 'queued'
+    store.setComposerDraft('s-run', '排入下回合')
+    await store.sendMessage('s-run')
+    expect(store.getSnapshot().draftBySessionId['s-run']).toBe('')
+    expect(store.getSnapshot().interjectionsBySessionId['s-run']).toHaveLength(1)
+    expect(store.getSnapshot().interjectionsBySessionId['s-run']?.[0]?.text).toBe('排入下回合')
+
+    sse.close()
+    store.dispose()
+  })
 })

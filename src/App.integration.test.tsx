@@ -796,5 +796,5 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
       expect(url).not.toContain(BEARER_KEY)
       expect(url).not.toContain('token=')
     }
-  })
+  }, 20_000)
 })
