@@ -238,8 +238,9 @@ export function createHtmlSanitizer(domPurifyHooked: BoolRef) {
 function stripDangerousSvgMarkup(raw: string): string {
   return raw
     .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
     .replace(/\son[a-z0-9_-]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\shref\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|\s*javascript:[^\s>]+)/gi, '')
+    .replace(/\s(?:xlink:)?href\s*=\s*("\s*javascript:[^"]*"|'\s*javascript:[^']*'|\s*javascript:[^\s>]+)/gi, '')
 }
 
 export function sanitizeSvg(svg: unknown, policy?: RenderSafetyPolicy): string {

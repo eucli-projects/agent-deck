@@ -133,4 +133,27 @@ describe('通用弹窗 ConfirmDialog / ImageDialog / MermaidDialog（纯 props �
     expect(onIndexChange).toHaveBeenCalledWith(1)
     expect(onClose).toHaveBeenCalledTimes(1)
   })
+
+  it('MermaidDialog 边界自净化危险脚本、事件属性与 javascript 链接', () => {
+    renderInTheme(
+      <MermaidDialog
+        open
+        items={[
+          {
+            svg: '<svg viewBox="0 0 100 60" onload="alert(1)"><script>alert(2)</script><foreignObject><div>x</div></foreignObject><a xlink:href="javascript:alert(3)"><rect width="100" height="60" /></a></svg>',
+          },
+        ]}
+        index={0}
+        onClose={vi.fn()}
+      />,
+    )
+
+    const svgEl = document.body.querySelector('svg')
+    expect(svgEl).toBeTruthy()
+    expect(svgEl?.getAttribute('onload')).toBeNull()
+    expect(document.body.querySelector('svg script')).toBeNull()
+    expect(document.body.querySelector('svg foreignObject')).toBeNull()
+    const html = svgEl?.outerHTML || ''
+    expect(html.toLowerCase()).not.toContain('javascript:')
+  })
 })

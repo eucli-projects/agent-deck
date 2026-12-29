@@ -8,6 +8,7 @@ import RestartAltIcon from '@mui/icons-material/RestartAlt'
 import ZoomInIcon from '@mui/icons-material/ZoomIn'
 import ZoomOutIcon from '@mui/icons-material/ZoomOut'
 import { exportSvgElementToPngDataUrl, parseSvgSize } from '../../render/mermaidExport'
+import { sanitizeSvg } from '../../render/sanitize'
 import { DependableDialog } from '../components/DependableOverlay'
 import { MERMAID_VIEWER_ZOOM_MAX } from '../utils/numbers'
 import { useEvent } from '../utils/useEvent'
@@ -42,7 +43,8 @@ export const MermaidDialog = React.memo(
     const { open, items, index, initialScale = 1, onClose, onIndexChange, onCopyImage, onNotify } = props
     const len = items.length
     const safeIdx = len ? Math.max(0, Math.min(len - 1, Math.floor(Number(index) || 0))) : 0
-    const svg = len ? String(items[safeIdx]?.svg || '') : ''
+    const rawSvg = len ? String(items[safeIdx]?.svg || '') : ''
+    const svg = React.useMemo(() => (rawSvg ? sanitizeSvg(rawSvg, 'original') : ''), [rawSvg])
 
     const contentElRef = React.useRef<HTMLDivElement | null>(null)
     const parsedSvgSize = React.useMemo(() => (svg ? parseSvgSize(svg) : { w: 0, h: 0 }), [svg])
