@@ -39,7 +39,7 @@ const IS_WINDOWS = process.platform === 'win32'
 const SIDECAR_EXE_NAME = IS_WINDOWS ? 'agent-deck-backend.exe' : 'agent-deck-backend'
 const TESTDATA_EXE_NAME = IS_WINDOWS ? 'eucli-testdata.exe' : 'eucli-testdata'
 const DEV_ENDPOINT_ROUTE = '/__agent_deck_dev_endpoint'
-const RPC_PREFIX = 'reference'
+const RPC_PREFIX = 'deck'
 const E2E_MESSAGE = 'E2E injected settings message'
 const EXPECTED_DATA_VERSION = 1
 
