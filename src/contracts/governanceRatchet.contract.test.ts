@@ -95,7 +95,7 @@ describe('源码治理棘轮', () => {
     }
   })
 
-  it('src/render 与 src/ui 零 Studio/eucli-box 业务概念与旧样式令牌残留', () => {
+  it('src/render、src/ui、src/scheduler、src/app 与 src/App.tsx 零 Studio/eucli-box 业务概念与旧样式令牌残留', () => {
     const forbidden = [
       /eucli-box/i,
       /\b(modelGroup|hookPrompt|apiRelay|requestRecord|taskTree|AiChatCapabilities)\b/,
@@ -115,6 +115,9 @@ describe('源码治理棘轮', () => {
     const targets = [
       ...walk(path.join(REPO_ROOT, 'src', 'render')),
       ...walk(path.join(REPO_ROOT, 'src', 'ui')),
+      ...walk(path.join(REPO_ROOT, 'src', 'scheduler')),
+      ...walk(path.join(REPO_ROOT, 'src', 'app')),
+      path.join(REPO_ROOT, 'src', 'App.tsx'),
     ]
     expect(targets.length).toBeGreaterThan(0)
     const hits: string[] = []

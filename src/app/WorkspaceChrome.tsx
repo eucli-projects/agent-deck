@@ -1,0 +1,161 @@
+// 主工作区插槽视图：侧边栏新建会话栏、空态欢迎页、已停止会话恢复横幅与输入框元信息条。
+
+import { Box, Button, IconButton, Stack, Tooltip, Typography } from '@mui/material'
+import AddIcon from '@mui/icons-material/Add'
+import CableIcon from '@mui/icons-material/Cable'
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
+import RefreshIcon from '@mui/icons-material/Refresh'
+import StorefrontIcon from '@mui/icons-material/Storefront'
+import { formatUsageSummary, type SessionTimelineState } from '../scheduler/eventReducer'
+import { formatSessionStateLabel, shortenDirectoryPath } from '../scheduler/mappers'
+import type { PluginSummary } from '../scheduler/types'
+import { SettingsPill } from '../ui/settings/SettingsSurfaces'
+import type { SchedulerConnectionStatus } from '../ui/settings/SchedulerConnectionPanel'
+
+export function SidebarHeaderActions(props: {
+  disabled: boolean
+  onNewSession: () => void
+  onRefreshSessions: () => void
+}) {
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ px: 1, pt: 1, pb: 0.5, flexShrink: 0 }}>
+      <Button
+        size="small"
+        variant="contained"
+        startIcon={<AddIcon fontSize="small" />}
+        disabled={props.disabled}
+        onClick={props.onNewSession}
+        fullWidth
+        sx={{ borderRadius: 2, fontWeight: 800, boxShadow: 'none', textTransform: 'none' }}
+      >
+        新建会话
+      </Button>
+      <Tooltip title="刷新会话列表">
+        <span>
+          <IconButton
+            size="small"
+            aria-label="刷新会话列表"
+            disabled={props.disabled}
+            onClick={props.onRefreshSessions}
+          >
+            <RefreshIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    </Stack>
+  )
+}
+
+export function ChatEmptyWelcome(props: {
+  connectionStatus: SchedulerConnectionStatus
+  hasEnabledPlugins: boolean
+  onNewSession: () => void
+  onOpenConnectionSettings: () => void
+  onOpenPluginsSettings: () => void
+}) {
+  const { connectionStatus, hasEnabledPlugins, onNewSession, onOpenConnectionSettings, onOpenPluginsSettings } = props
+  const connected = connectionStatus === 'connected'
+
+  return (
+    <Stack spacing={2} alignItems="center" justifyContent="center" sx={{ py: 10, px: 2, textAlign: 'center' }}>
+      <Typography variant="h6" sx={{ fontWeight: 900, color: 'var(--deck-text)' }}>
+        Agent Deck 调度视窗
+      </Typography>
+      <Typography variant="body2" sx={{ color: 'var(--deck-text-muted)', maxWidth: 460 }}>
+        {!connected
+          ? '尚未连接到 eucli-agent-scheduler。请先配置调度服务端地址与 Bearer 访问密钥。'
+          : hasEnabledPlugins
+            ? '选择一个现有会话，或点击下方按钮创建新的 Agent 调度会话。'
+            : '已连接调度服务端，请先安装并启用至少一个 Agent 插件后再发起会话。'}
+      </Typography>
+      <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', justifyContent: 'center', rowGap: 1 }}>
+        {connected && hasEnabledPlugins ? (
+          <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={onNewSession}>
+            新建 Agent 会话
+          </Button>
+        ) : null}
+        <Button
+          variant={connected ? 'text' : 'contained'}
+          startIcon={<CableIcon fontSize="small" />}
+          onClick={onOpenConnectionSettings}
+          sx={connected ? { bgcolor: 'var(--deck-surface)', boxShadow: 'var(--deck-shadow-soft)' } : undefined}
+        >
+          调度连接设置
+        </Button>
+        <Button
+          variant="text"
+          startIcon={<StorefrontIcon fontSize="small" />}
+          onClick={onOpenPluginsSettings}
+          sx={{ bgcolor: 'var(--deck-surface)', boxShadow: 'var(--deck-shadow-soft)' }}
+        >
+          插件与商店
+        </Button>
+      </Stack>
+    </Stack>
+  )
+}
+
+export function SessionComposerTopSlot(props: {
+  timeline: SessionTimelineState
+  plugin: PluginSummary | null
+  onResume: (sessionId: string) => void
+}) {
+  const { timeline, plugin, onResume } = props
+  if (timeline.snapshot.state !== 'stopped') return null
+  const canResume = Boolean(plugin?.capabilities.resume)
+
+  return (
+    <Stack
+      direction="row"
+      spacing={1}
+      alignItems="center"
+      justifyContent="space-between"
+      sx={{ px: 1.25, py: 0.75, borderRadius: 2, bgcolor: 'var(--deck-surface-muted)' }}
+    >
+      <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontWeight: 700 }}>
+        {canResume ? '当前会话已停止，可恢复上下文后继续对话。' : '当前会话已停止（该插件不支持历史会话恢复）。'}
+      </Typography>
+      {canResume ? (
+        <Button
+          size="small"
+          variant="contained"
+          startIcon={<PlayArrowRoundedIcon fontSize="small" />}
+          onClick={() => onResume(timeline.sessionId)}
+          sx={{ borderRadius: 999, boxShadow: 'none', flexShrink: 0 }}
+        >
+          恢复会话
+        </Button>
+      ) : null}
+    </Stack>
+  )
+}
+
+export function SessionComposerToolbarStart(props: {
+  timeline: SessionTimelineState
+  plugin: PluginSummary | null
+}) {
+  const { timeline, plugin } = props
+  const usageText = formatUsageSummary(timeline.snapshot.usage)
+  const shortCwd = shortenDirectoryPath(timeline.record.cwd)
+
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5, minWidth: 0 }}>
+      <SettingsPill tone="selected">{plugin?.name || timeline.record.plugin_id}</SettingsPill>
+      <SettingsPill tone={timeline.snapshot.state === 'error' ? 'danger' : 'muted'}>
+        {formatSessionStateLabel(timeline.snapshot.state)}
+      </SettingsPill>
+      {shortCwd ? (
+        <Tooltip title={timeline.record.cwd}>
+          <Box component="span" sx={{ display: 'inline-flex', maxWidth: 220 }}>
+            <SettingsPill tone="muted">{shortCwd}</SettingsPill>
+          </Box>
+        </Tooltip>
+      ) : null}
+      {usageText ? (
+        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', px: 0.5 }} noWrap>
+          {usageText}
+        </Typography>
+      ) : null}
+    </Stack>
+  )
+}
