@@ -114,7 +114,9 @@ export default defineConfig({
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_DEBUG,
     rollupOptions: {
-      // workerEntry 保证渲染 Worker 分块始终随构建产出并通过 check-worker-bundle 校验。
+      // workerEntry 保证渲染 Worker 分块始终随构建产出并通过 check-worker-bundle 校验；
+      // 保留入口导出签名可避免 Rollup 裁空入口触发 empty chunk 告警。
+      preserveEntrySignatures: 'exports-only',
       input: {
         main: 'index.html',
         workerEntry: 'src/render/worker/workerEntry.ts',
