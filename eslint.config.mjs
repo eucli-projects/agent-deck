@@ -1,19 +1,19 @@
 // agent-deck 的 ESLint v9 Flat Config。
 //
-// 三条核心治理规则在此硬化为门禁：
+// 四条核心治理规则在此硬化为门禁：
 //   1. 受控 Tauri 适配隔离：仅 src/directClient.ts、src/externalLinkGuard.ts、src/main.tsx
 //      可以导入 @tauri-apps/*；
-//   2. 业务代码禁用 React useEffect：仅允许受控应用入口壳 src/main.tsx；
-//   3. 业务代码禁用原生命令式定时器：仅允许受控通信传输层 src/directClient.ts；
+//   2. 业务代码禁用 React useEffect：仅允许明确登记的受控应用入口壳与底层 DOM/事件生命周期模块；
+//   3. 业务代码禁用原生命令式定时器：仅允许受控通信传输层与底层帧/延时调度原语；
 //   4. 通用质量基线：@eslint/js 与 typescript-eslint 推荐集 + no-empty + no-unused-vars + 复杂度上限。
 //
 // 全仓计数同时由 src/contracts/governanceRatchet.contract.test.ts 棘轮复核，
-// 复制本模板创建新 App 时请保持业务层零豁免。
+// 严禁使用目录通配符扩大豁免。
 import js from '@eslint/js'
 import tseslint from 'typescript-eslint'
 
 const SOURCE_FILES = ['src/**/*.{ts,tsx}']
-const TEST_FILES = ['src/**/*.test.{ts,tsx}', 'src/testing/**']
+const TEST_FILES = ['src/**/*.test.{ts,tsx}', 'src/testing/**', 'src/render/testing/**']
 
 // 受控 Tauri 适配层：唯一允许导入 @tauri-apps/* 的底层文件。
 const CONTROLLED_TAURI_FILES = [
@@ -22,9 +22,24 @@ const CONTROLLED_TAURI_FILES = [
   'src/main.tsx',
 ]
 
-// 受控生命周期壳与底层传输层：分别定向豁免 useEffect 与原生定时器。
-const CONTROLLED_USE_EFFECT_FILES = ['src/main.tsx']
-const CONTROLLED_TIMER_FILES = ['src/directClient.ts']
+// 受控生命周期壳与底层 DOM / 交互基础设施：明确文件级豁免，严禁业务组件新增 useEffect。
+const CONTROLLED_USE_EFFECT_FILES = [
+  'src/main.tsx',
+  'src/ui/components/DependableOverlay.tsx',
+  'src/ui/components/SortableDnd.tsx',
+  'src/ui/scroll/useStickFollow.ts',
+  'src/ui/scroll/useStickToBottom.ts',
+  'src/ui/scroll/CustomScrollbar.tsx',
+  'src/ui/dialogs/usePanZoomStage.ts',
+  'src/ui/dialogs/ImageDialog.tsx',
+]
+
+// 受控通信层与统一调度原语：唯一允许直接调用 setTimeout / requestAnimationFrame 的底层文件。
+const CONTROLLED_TIMER_FILES = [
+  'src/directClient.ts',
+  'src/ui/scheduling/frameBudget.ts',
+  'src/ui/scheduling/frameSlicedQueue.ts',
+]
 
 const TAURI_IMPORT_MESSAGE =
   '禁止在受控适配层之外直接导入 @tauri-apps/*（见《客户端宿主与渲染层导入隔离》）；请通过受控适配文件暴露的抽象接口调用系统能力'
@@ -36,7 +51,7 @@ const USE_EFFECT_CALL_MESSAGE =
   '禁止在业务代码中调用 useEffect（含 React.useEffect）：请在渲染期派生计算、用 key 重置、放到事件回调，或通过 useSyncExternalStore / 受控底层封装订阅外部状态'
 
 const TIMER_CALL_MESSAGE =
-  '禁止在业务代码中直接调用 setTimeout / setInterval / requestAnimationFrame / requestIdleCallback：请改用事件驱动、状态流转或受控底层调度封装'
+  '禁止在业务代码中直接调用 setTimeout / setInterval / requestAnimationFrame / requestIdleCallback：请改用事件驱动、状态流转或受控底层调度封装（src/ui/scheduling/）'
 
 const tauriImportRestriction = [
   'error',
@@ -141,7 +156,7 @@ export default tseslint.config(
       ],
     },
   },
-  // 受控入口壳：仅定向豁免 useEffect，定时器照常拦截。
+  // 受控生命周期与 DOM 交互层：仅定向豁免 useEffect，定时器与 Tauri 导入照常拦截。
   {
     files: CONTROLLED_USE_EFFECT_FILES,
     rules: {
@@ -149,7 +164,7 @@ export default tseslint.config(
       'no-restricted-syntax': timerSyntaxRestriction,
     },
   },
-  // 受控通信层：仅定向豁免原生定时器，useEffect 照常拦截。
+  // 受控通信层与调度原语：仅定向豁免原生定时器，useEffect 与 Tauri 导入照常拦截。
   {
     files: CONTROLLED_TIMER_FILES,
     rules: {
