@@ -8,7 +8,7 @@ import { DEFAULT_SIDEBAR_TOPBAR_HEIGHT } from '../components/SidebarFrame'
 import type { SchedulerConnectionStatus } from '../settings/SchedulerConnectionPanel'
 import { colorMixVar } from '../theme/deckMuiTheme'
 
-export type DeckTopBarPage = 'chat' | 'settings'
+export type DeckTopBarPage = 'chat' | 'workflows' | 'settings'
 
 export type DeckTopBarProps = {
   page: DeckTopBarPage
@@ -216,7 +216,7 @@ export function DeckTopBar(props: DeckTopBarProps) {
 
         {extraActions}
 
-        {page === 'chat' && onOpenSettings ? (
+        {page !== 'settings' && onOpenSettings ? (
           <Tooltip title="打开设置">
             <IconButton size="small" aria-label="打开设置" onClick={onOpenSettings}>
               <SettingsIcon fontSize="small" />

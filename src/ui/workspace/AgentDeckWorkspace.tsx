@@ -1,7 +1,10 @@
 import * as React from 'react'
 import { Box, GlobalStyles } from '@mui/material'
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined'
+import ChatBubbleOutlineRoundedIcon from '@mui/icons-material/ChatBubbleOutlineRounded'
 import { ChatMessageList, type ChatMessageListProps } from '../chat/ChatMessageList'
 import { DEFAULT_SIDEBAR_TOPBAR_HEIGHT, SidebarFrame } from '../components/SidebarFrame'
+import { SidebarTabsHeader, type SidebarTabItem } from '../components/SidebarTabsHeader'
 import { ChatComposer, type ChatComposerProps } from '../composer/ChatComposer'
 import { DeskSidebarPanel, type DeskSidebarPanelProps } from '../desk/DeskSidebarPanel'
 import { ConfirmDialog, type ConfirmDialogProps } from '../dialogs/ConfirmDialog'
@@ -42,8 +45,17 @@ function useMeasuredElementHeight(active: boolean) {
   return { nodeRef, height }
 }
 
+export type WorkspaceMainMode = 'chat' | 'workflows'
+
+const MAIN_SIDEBAR_TABS: readonly SidebarTabItem<WorkspaceMainMode>[] = [
+  { value: 'chat', label: '会话', icon: ChatBubbleOutlineRoundedIcon },
+  { value: 'workflows', label: '调度任务', icon: AccountTreeOutlinedIcon },
+]
+
 export type AgentDeckWorkspaceProps<TSettingsTab extends string = string> = {
   page: DeckTopBarPage
+  mainMode?: WorkspaceMainMode
+  onChangeMainMode?: (mode: WorkspaceMainMode) => void
   topBar: Omit<DeckTopBarProps, 'page' | 'height' | 'topbarOpacity' | 'topbarBlur'>
   topbarHeight?: number
   topbarOpacity?: number
@@ -56,6 +68,9 @@ export type AgentDeckWorkspaceProps<TSettingsTab extends string = string> = {
   onSidebarSplitterPointerDown?: (event: React.PointerEvent) => void
   sidebarHeader?: React.ReactNode
   sidebar?: DeskSidebarPanelProps | null
+  workflowSidebarHeader?: React.ReactNode
+  workflowSidebar?: React.ReactNode
+  workflowWorkbench?: React.ReactNode
   chatList: ChatMessageListProps
   composer?: ChatComposerProps | null
   settings?: Omit<SettingsPageLayoutProps<TSettingsTab>, 'topbarHeight' | 'transparentBackground'> | null
@@ -66,49 +81,132 @@ export type AgentDeckWorkspaceProps<TSettingsTab extends string = string> = {
   overlays?: React.ReactNode
 }
 
-function WorkspaceChatPane(props: {
-  hidden: boolean
+function resolveChatClearances(args: {
+  chatList: ChatMessageListProps
+  topbarHeight: number
+  hasComposer: boolean
+  measuredComposerHeight: number
+}): {
+  effectiveComposerHeight: number
+  listTopPaddingPx: number
+  listBottomPaddingPx: number
+  backToBottomOffsetPx: number
+} {
+  const { chatList, topbarHeight, hasComposer, measuredComposerHeight } = args
+  const effectiveComposerHeight = hasComposer
+    ? measuredComposerHeight > 0
+      ? measuredComposerHeight
+      : FLOATING_COMPOSER_FALLBACK_HEIGHT
+    : 0
+  return {
+    effectiveComposerHeight,
+    listTopPaddingPx: chatList.topPaddingPx ?? topbarHeight + 16,
+    listBottomPaddingPx:
+      chatList.bottomPaddingPx ??
+      (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_LIST_CLEARANCE : 24),
+    backToBottomOffsetPx:
+      chatList.backToBottomOffsetPx ??
+      (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_BACK_TO_BOTTOM_CLEARANCE : 12),
+  }
+}
+
+function WorkspaceSidebarSlot(props: {
+  isWorkflows: boolean
+  mainMode: WorkspaceMainMode
+  onChangeMainMode?: (mode: WorkspaceMainMode) => void
   sidebar: DeskSidebarPanelProps | null
+  workflowSidebar?: React.ReactNode
   sidebarOpen: boolean
   sidebarWidth: number
   sidebarResizing: boolean
   onSidebarSplitterPointerDown?: (event: React.PointerEvent) => void
   sidebarHeader?: React.ReactNode
+  workflowSidebarHeader?: React.ReactNode
+  topbarHeight: number
+  topbarOpacity: number
+  topbarBlur: number
+}) {
+  const {
+    isWorkflows,
+    mainMode,
+    onChangeMainMode,
+    sidebar,
+    workflowSidebar,
+    sidebarOpen,
+    sidebarWidth,
+    sidebarResizing,
+    onSidebarSplitterPointerDown,
+    sidebarHeader,
+    workflowSidebarHeader,
+    topbarHeight,
+    topbarOpacity,
+    topbarBlur,
+  } = props
+  if (!sidebarOpen || (!sidebar && !workflowSidebar)) return null
+  const showModeTabs = Boolean(onChangeMainMode && workflowSidebar)
+  const header = (
+    <>
+      {showModeTabs ? (
+        <Box sx={{ px: 1, pt: 1, pb: 0.25, flexShrink: 0 }} data-testid="workspace-mode-tabs">
+          <SidebarTabsHeader
+            ariaLabel="工作区视图切换"
+            tabs={MAIN_SIDEBAR_TABS}
+            value={mainMode}
+            onChange={onChangeMainMode!}
+            variant="pill"
+          />
+        </Box>
+      ) : null}
+      {isWorkflows ? workflowSidebarHeader : sidebarHeader}
+    </>
+  )
+  return (
+    <SidebarFrame
+      sidebarId="left"
+      ariaLabel={isWorkflows ? '调度任务侧边栏' : '会话工作桌面'}
+      side="left"
+      width={sidebarWidth}
+      resizing={sidebarResizing}
+      onSplitterPointerDown={onSidebarSplitterPointerDown}
+      topbarHeight={topbarHeight}
+      topbarOpacity={topbarOpacity}
+      topbarBlur={topbarBlur}
+      header={header}
+    >
+      {isWorkflows ? workflowSidebar : sidebar ? <DeskSidebarPanel {...sidebar} /> : null}
+    </SidebarFrame>
+  )
+}
+
+function WorkspaceChatPane(props: {
+  hidden: boolean
+  mainMode: WorkspaceMainMode
+  onChangeMainMode?: (mode: WorkspaceMainMode) => void
+  sidebar: DeskSidebarPanelProps | null
+  workflowSidebar?: React.ReactNode
+  workflowWorkbench?: React.ReactNode
+  sidebarOpen: boolean
+  sidebarWidth: number
+  sidebarResizing: boolean
+  onSidebarSplitterPointerDown?: (event: React.PointerEvent) => void
+  sidebarHeader?: React.ReactNode
+  workflowSidebarHeader?: React.ReactNode
   topbarHeight: number
   topbarOpacity: number
   topbarBlur: number
   chatList: ChatMessageListProps
   composer: ChatComposerProps | null
 }) {
-  const {
-    hidden,
-    sidebar,
-    sidebarOpen,
-    sidebarWidth,
-    sidebarResizing,
-    onSidebarSplitterPointerDown,
-    sidebarHeader,
-    topbarHeight,
-    topbarOpacity,
-    topbarBlur,
-    chatList,
-    composer,
-  } = props
-
-  const hasComposer = Boolean(composer)
+  const { hidden, mainMode, workflowWorkbench, topbarHeight, chatList, composer } = props
+  const isWorkflows = mainMode === 'workflows' && Boolean(workflowWorkbench)
+  const hasComposer = Boolean(composer) && !isWorkflows
   const { nodeRef: composerHostRef, height: measuredComposerHeight } = useMeasuredElementHeight(hasComposer)
-  const effectiveComposerHeight = hasComposer
-    ? measuredComposerHeight > 0
-      ? measuredComposerHeight
-      : FLOATING_COMPOSER_FALLBACK_HEIGHT
-    : 0
-  const listTopPaddingPx = chatList.topPaddingPx ?? topbarHeight + 16
-  const listBottomPaddingPx =
-    chatList.bottomPaddingPx ??
-    (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_LIST_CLEARANCE : 24)
-  const backToBottomOffsetPx =
-    chatList.backToBottomOffsetPx ??
-    (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_BACK_TO_BOTTOM_CLEARANCE : 12)
+  const {
+    effectiveComposerHeight,
+    listTopPaddingPx,
+    listBottomPaddingPx,
+    backToBottomOffsetPx,
+  } = resolveChatClearances({ chatList, topbarHeight, hasComposer, measuredComposerHeight })
 
   React.useLayoutEffect(() => {
     if (typeof document === 'undefined') return
@@ -139,26 +237,24 @@ function WorkspaceChatPane(props: {
         pointerEvents: hidden ? 'none' : 'auto',
       }}
     >
-      {sidebar && sidebarOpen ? (
-        <SidebarFrame
-          sidebarId="left"
-          ariaLabel="会话工作桌面"
-          side="left"
-          width={sidebarWidth}
-          resizing={sidebarResizing}
-          onSplitterPointerDown={onSidebarSplitterPointerDown}
-          topbarHeight={topbarHeight}
-          topbarOpacity={topbarOpacity}
-          topbarBlur={topbarBlur}
-          header={sidebarHeader}
-        >
-          <DeskSidebarPanel {...sidebar} />
-        </SidebarFrame>
-      ) : null}
+      <WorkspaceSidebarSlot
+        isWorkflows={isWorkflows}
+        mainMode={mainMode}
+        onChangeMainMode={props.onChangeMainMode}
+        sidebar={props.sidebar}
+        workflowSidebar={props.workflowSidebar}
+        sidebarOpen={props.sidebarOpen}
+        sidebarWidth={props.sidebarWidth}
+        sidebarResizing={props.sidebarResizing}
+        onSidebarSplitterPointerDown={props.onSidebarSplitterPointerDown}
+        sidebarHeader={props.sidebarHeader}
+        workflowSidebarHeader={props.workflowSidebarHeader}
+        topbarHeight={topbarHeight}
+        topbarOpacity={props.topbarOpacity}
+        topbarBlur={props.topbarBlur}
+      />
 
       <Box
-        component="main"
-        data-area="chat-main"
         sx={{
           position: 'relative',
           flex: 1,
@@ -169,36 +265,69 @@ function WorkspaceChatPane(props: {
           overflow: 'hidden',
         }}
       >
-        <ChatMessageList
-          {...chatList}
-          topPaddingPx={listTopPaddingPx}
-          bottomPaddingPx={listBottomPaddingPx}
-          backToBottomOffsetPx={backToBottomOffsetPx}
-        />
-        {composer ? (
-          <Box
-            data-area="floating-composer-layer"
-            sx={{
-              position: 'absolute',
-              left: 0,
-              right: 0,
-              bottom: `${FLOATING_COMPOSER_BOTTOM_GAP}px`,
-              zIndex: 12,
-              pointerEvents: 'none',
-              px: { xs: 1.5, sm: 2.5 },
-            }}
-          >
+        <Box
+          component="main"
+          data-area="chat-main"
+          aria-hidden={isWorkflows ? true : undefined}
+          sx={{
+            position: 'relative',
+            flex: 1,
+            minWidth: 0,
+            minHeight: 0,
+            display: isWorkflows ? 'none' : 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+          }}
+        >
+          <ChatMessageList
+            {...chatList}
+            topPaddingPx={listTopPaddingPx}
+            bottomPaddingPx={listBottomPaddingPx}
+            backToBottomOffsetPx={backToBottomOffsetPx}
+          />
+          {composer ? (
             <Box
-              ref={composerHostRef}
+              data-area="floating-composer-layer"
               sx={{
-                width: '100%',
-                maxWidth: 960,
-                mx: 'auto',
-                pointerEvents: 'auto',
+                position: 'absolute',
+                left: 0,
+                right: 0,
+                bottom: `${FLOATING_COMPOSER_BOTTOM_GAP}px`,
+                zIndex: 12,
+                pointerEvents: 'none',
+                px: { xs: 1.5, sm: 2.5 },
               }}
             >
-              <ChatComposer {...composer} />
+              <Box
+                ref={composerHostRef}
+                sx={{
+                  width: '100%',
+                  maxWidth: 960,
+                  mx: 'auto',
+                  pointerEvents: 'auto',
+                }}
+              >
+                <ChatComposer {...composer} />
+              </Box>
             </Box>
+          ) : null}
+        </Box>
+
+        {workflowWorkbench ? (
+          <Box
+            data-area="workflow-main-host"
+            aria-hidden={isWorkflows ? undefined : true}
+            sx={{
+              position: 'relative',
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: isWorkflows ? 'flex' : 'none',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {workflowWorkbench}
           </Box>
         ) : null}
       </Box>
@@ -309,12 +438,17 @@ export function AgentDeckWorkspace<TSettingsTab extends string = string>(
 
       <WorkspaceChatPane
         hidden={isSettings}
+        mainMode={opts.mainMode ?? (opts.page === 'workflows' ? 'workflows' : 'chat')}
+        onChangeMainMode={opts.onChangeMainMode}
         sidebar={opts.sidebar}
+        workflowSidebar={opts.workflowSidebar}
+        workflowWorkbench={opts.workflowWorkbench}
         sidebarOpen={opts.sidebarOpen}
         sidebarWidth={opts.sidebarWidth}
         sidebarResizing={opts.sidebarResizing}
         onSidebarSplitterPointerDown={opts.onSidebarSplitterPointerDown}
         sidebarHeader={opts.sidebarHeader}
+        workflowSidebarHeader={opts.workflowSidebarHeader}
         topbarHeight={opts.topbarHeight}
         topbarOpacity={opts.topbarOpacity}
         topbarBlur={opts.topbarBlur}

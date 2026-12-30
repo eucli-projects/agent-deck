@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Box, IconButton, Typography } from '@mui/material'
+import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined'
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined'
@@ -26,8 +27,13 @@ export function deskGroupTint(color: string, percent = 22): string {
   return `color-mix(in srgb, ${base} ${percent}%, var(--deck-surface))`
 }
 
-function DeskSessionAvatar(props: { avatarUrl?: string; active: boolean }) {
+function DeskSessionAvatar(props: {
+  avatarUrl?: string
+  iconKind?: 'session' | 'workflow'
+  active: boolean
+}) {
   const hasImage = Boolean(String(props.avatarUrl || '').trim())
+  const iconSize = Math.round(DESK_ICON_SIZE * 0.62)
   return (
     <Box
       sx={{
@@ -50,8 +56,10 @@ function DeskSessionAvatar(props: { avatarUrl?: string; active: boolean }) {
           alt=""
           sx={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
         />
+      ) : props.iconKind === 'workflow' ? (
+        <AccountTreeOutlinedIcon sx={{ fontSize: iconSize }} />
       ) : (
-        <SmartToyOutlinedIcon sx={{ fontSize: Math.round(DESK_ICON_SIZE * 0.62) }} />
+        <SmartToyOutlinedIcon sx={{ fontSize: iconSize }} />
       )}
     </Box>
   )
@@ -100,7 +108,7 @@ export function DeskSessionBody(props: {
 
   return (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
-      <DeskSessionAvatar avatarUrl={session.avatarUrl} active={active} />
+      <DeskSessionAvatar avatarUrl={session.avatarUrl} iconKind={session.iconKind} active={active} />
 
       <Box
         sx={{

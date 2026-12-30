@@ -46,6 +46,41 @@ export function SidebarHeaderActions(props: {
   )
 }
 
+export function WorkflowSidebarHeaderActions(props: {
+  disabled: boolean
+  loading?: boolean
+  onNewWorkflow: () => void
+  onRefreshWorkflows: () => void
+}) {
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ px: 1, pt: 1, pb: 0.5, flexShrink: 0 }}>
+      <Button
+        size="small"
+        variant="contained"
+        startIcon={<AddIcon fontSize="small" />}
+        disabled={props.disabled}
+        onClick={props.onNewWorkflow}
+        fullWidth
+        sx={{ borderRadius: 2, fontWeight: 800, boxShadow: 'none', textTransform: 'none' }}
+      >
+        新建调度任务
+      </Button>
+      <Tooltip title="刷新调度任务列表">
+        <span>
+          <IconButton
+            size="small"
+            aria-label="刷新调度任务列表"
+            disabled={props.disabled || props.loading}
+            onClick={props.onRefreshWorkflows}
+          >
+            <RefreshIcon fontSize="small" />
+          </IconButton>
+        </span>
+      </Tooltip>
+    </Stack>
+  )
+}
+
 export function ChatEmptyWelcome(props: {
   connectionStatus: SchedulerConnectionStatus
   hasEnabledPlugins: boolean
