@@ -274,4 +274,97 @@ describe('WorkflowWorkbench 保存后保持画布与节点详情栏状态', () =
     expect(host.querySelector('[data-testid="workflow-node-inspector"]')).not.toBeNull()
     expect(host.querySelector('[data-testid="unsaved-dot"]')).toBeNull()
   })
+
+  it('按 Ctrl+S 在画布或输入框内均能直接保存并阻止浏览器另存为弹窗，非激活页签不误触发', async () => {
+    window.localStorage.clear()
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+
+    let currentWorkflow: WorkflowDefinition = BASE_WORKFLOW
+    const onSaveWorkflow = vi.fn(async (input: WorkflowInput) => {
+      currentWorkflow = { ...currentWorkflow, ...input, updated_at: '2026-12-31T05:05:00Z' }
+      renderWith(currentWorkflow, true)
+      return currentWorkflow
+    })
+
+    const renderWith = (wf: WorkflowDefinition, active: boolean) => {
+      root!.render(
+        <WorkflowWorkbench
+          connected
+          active={active}
+          workflow={wf}
+          plugins={[]}
+          saving={false}
+          validationReport={null}
+          validating={false}
+          startingRun={false}
+          runs={[]}
+          activeRunId=""
+          activeRunDetail={null}
+          liveOutputByNode={{}}
+          cancellingRunId=""
+          draftNonce={0}
+          onSaveWorkflow={onSaveWorkflow}
+          onDeleteWorkflow={vi.fn()}
+          onValidateWorkflow={vi.fn()}
+          onStartRun={vi.fn().mockResolvedValue(null)}
+          onSelectRun={vi.fn()}
+          onRefreshRuns={vi.fn()}
+          onCancelRun={vi.fn()}
+          onOpenSession={vi.fn()}
+          onCopyText={vi.fn()}
+        />,
+      )
+    }
+
+    act(() => {
+      renderWith(currentWorkflow, true)
+    })
+
+    // 1. 无未保存改动时按 Ctrl+S：阻止浏览器默认另存为，但不发起冗余保存请求
+    const cleanKey = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })
+    await act(async () => {
+      window.dispatchEvent(cleanKey)
+      await Promise.resolve()
+    })
+    expect(cleanKey.defaultPrevented).toBe(true)
+    expect(onSaveWorkflow).not.toHaveBeenCalled()
+
+    // 2. 在名称输入框内编辑后，焦点仍在 input 内按 Ctrl+S：直接保存并熄灭黄点
+    const nameInput = host.querySelector('input[aria-label="调度任务名称"]') as HTMLInputElement
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(nameInput, '快捷键保存名称')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('[data-testid="unsaved-dot"]')).not.toBeNull()
+
+    const saveFromInputKey = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })
+    await act(async () => {
+      nameInput.dispatchEvent(saveFromInputKey)
+      await Promise.resolve()
+    })
+    expect(saveFromInputKey.defaultPrevented).toBe(true)
+    expect(onSaveWorkflow).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="unsaved-dot"]')).toBeNull()
+    onSaveWorkflow.mockClear()
+
+    // 3. 切到非工作流页（active=false）后按 Ctrl+S：不拦截、不误保存
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(nameInput, '隐藏页未保存改动')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => {
+      renderWith(currentWorkflow, false)
+    })
+    const inactiveKey = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true, bubbles: true })
+    await act(async () => {
+      window.dispatchEvent(inactiveKey)
+      await Promise.resolve()
+    })
+    expect(inactiveKey.defaultPrevented).toBe(false)
+    expect(onSaveWorkflow).not.toHaveBeenCalled()
+  })
 })

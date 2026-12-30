@@ -52,6 +52,7 @@ export type WorkflowWorkbenchSubTab = 'canvas' | 'runs'
 
 export type WorkflowWorkbenchProps = {
   connected: boolean
+  active?: boolean
   topbarHeight?: number
   workflow: WorkflowDefinition | null
   plugins: readonly PluginSummary[]
@@ -95,6 +96,22 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable
+}
+
+type WorkbenchShortcutAction = 'save' | 'undo' | 'redo' | 'none'
+
+function classifyWorkbenchShortcut(
+  event: Pick<KeyboardEvent, 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'key' | 'target'>,
+  ctx: { active: boolean; subTab: WorkflowWorkbenchSubTab; modalOpen: boolean },
+): WorkbenchShortcutAction {
+  if (!ctx.active || ctx.modalOpen) return 'none'
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return 'none'
+  const key = event.key.toLowerCase()
+  if (key === 's' && !event.shiftKey) return 'save'
+  if (ctx.subTab !== 'canvas' || isEditableKeyboardTarget(event.target)) return 'none'
+  if (key === 'z' && !event.shiftKey) return 'undo'
+  if (key === 'y' || (key === 'z' && event.shiftKey)) return 'redo'
+  return 'none'
 }
 
 function buildPositionsSignature(
@@ -226,16 +243,20 @@ function WorkbenchActionGroup(props: {
   return (
     <Stack direction="row" spacing={0.65} sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
       <SettingsSaveBadge dirty={dirty} title="工作流有未保存的修改">
-        <Button
-          size="small"
-          variant={dirty ? 'contained' : 'text'}
-          startIcon={<SaveIcon fontSize="small" />}
-          disabled={saveState.disabled}
-          onClick={onSave}
-          sx={dirty ? undefined : { bgcolor: 'var(--deck-surface-muted)' }}
-        >
-          {saveState.label}
-        </Button>
+        <Tooltip title="保存（Ctrl+S）">
+          <span>
+            <Button
+              size="small"
+              variant={dirty ? 'contained' : 'text'}
+              startIcon={<SaveIcon fontSize="small" />}
+              disabled={saveState.disabled}
+              onClick={onSave}
+              sx={dirty ? undefined : { bgcolor: 'var(--deck-surface-muted)' }}
+            >
+              {saveState.label}
+            </Button>
+          </span>
+        </Tooltip>
       </SettingsSaveBadge>
 
       <Button
@@ -396,6 +417,7 @@ function WorkbenchToolbar(props: {
 function WorkflowWorkbenchBody(props: WorkflowWorkbenchProps) {
   const {
     connected,
+    active = true,
     topbarHeight = 40,
     workflow,
     plugins,
@@ -505,20 +527,6 @@ function WorkflowWorkbenchBody(props: WorkflowWorkbenchProps) {
     setHistory((prev) => redoCanvasHistory(prev))
   }
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (subTab !== 'canvas' || isEditableKeyboardTarget(event.target)) return
-    const mod = event.ctrlKey || event.metaKey
-    if (!mod) return
-    const key = event.key.toLowerCase()
-    if (key === 'z' && !event.shiftKey) {
-      event.preventDefault()
-      handleUndo()
-    } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
-      event.preventDefault()
-      handleRedo()
-    }
-  }
-
   const ensurePersistedId = async (opts?: { notifyLayoutOnly?: boolean }): Promise<string | null> => {
     if (!definitionDirty && workflow) {
       if (layoutDirty) {
@@ -541,6 +549,35 @@ function WorkflowWorkbenchBody(props: WorkflowWorkbenchProps) {
     await ensurePersistedId({ notifyLayoutOnly: true })
   }
 
+  const handleShortcutEvent = (event: KeyboardEvent) => {
+    const action = classifyWorkbenchShortcut(event, {
+      active,
+      subTab,
+      modalOpen: jsonOpen || deleteOpen,
+    })
+    if (action === 'none') return
+    event.preventDefault()
+    if (action === 'save') {
+      if (connected && !saving && (dirty || !workflow)) void handleSave()
+      return
+    }
+    if (action === 'undo') handleUndo()
+    else handleRedo()
+  }
+
+  const shortcutHandlerRef = React.useRef(handleShortcutEvent)
+  shortcutHandlerRef.current = handleShortcutEvent
+
+  const shortcutDetachRef = React.useRef<(() => void) | null>(null)
+  const bindWindowShortcuts = React.useCallback((el: HTMLDivElement | null) => {
+    shortcutDetachRef.current?.()
+    shortcutDetachRef.current = null
+    if (!el || typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => shortcutHandlerRef.current(event)
+    window.addEventListener('keydown', onKeyDown)
+    shortcutDetachRef.current = () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const handleValidate = async () => {
     const id = await ensurePersistedId()
     if (id) await Promise.resolve(onValidateWorkflow(id))
@@ -554,9 +591,9 @@ function WorkflowWorkbenchBody(props: WorkflowWorkbenchProps) {
 
   return (
     <Box
+      ref={bindWindowShortcuts}
       data-area="workflow-workbench"
       tabIndex={-1}
-      onKeyDown={handleKeyDown}
       sx={{
         flex: 1,
         minWidth: 0,

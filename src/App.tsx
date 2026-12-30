@@ -815,6 +815,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
             workflowWorkbench={
               <WorkflowWorkbench
                 connected={snap.health.status === 'connected'}
+                active={page === 'workflows'}
                 workflow={activeWorkflow}
                 plugins={snap.plugins}
                 saving={snap.workflowSaving}
