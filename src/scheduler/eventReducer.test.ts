@@ -292,4 +292,80 @@ describe('scheduler eventReducer', () => {
     expect(assistantMsg?.error).toEqual({ code: 'retryable', message: 'rate limited' })
     expect(deriveSessionNoticeDot(state, true)).toBe('error')
   })
+
+  it('config.changed 与 options.updated 实时同步会话权限策略与动态选项状态', () => {
+    let state = createTimelineState(
+      makeBaseDetail({
+        record: {
+          ...makeBaseDetail().record,
+          options: { model: 'gemini-pro', effort: 'high' },
+          permission_policy: 'manual',
+        },
+        snapshot: {
+          ...makeBaseDetail().snapshot,
+          options: [
+            {
+              id: 'effort',
+              name: 'Effort',
+              category: 'effort',
+              option_type: 'select',
+              choices: [
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' },
+              ],
+              default_value: 'high',
+              current_value: 'high',
+            },
+          ],
+        },
+      }),
+    )
+
+    state = applySchedulerEvent(state, {
+      v: 1,
+      seq: 1,
+      ts: '2026-12-29T10:01:00.000Z',
+      session_id: 'sess-1',
+      type: 'config.changed',
+      option: 'permission_policy',
+      value: 'auto_approve_reads',
+    })
+    expect(state.record.permission_policy).toBe('auto_approve_reads')
+
+    state = applySchedulerEvent(state, {
+      v: 1,
+      seq: 2,
+      ts: '2026-12-29T10:01:01.000Z',
+      session_id: 'sess-1',
+      type: 'config.changed',
+      option: 'effort',
+      value: 'medium',
+    })
+    expect(state.record.options.effort).toBe('medium')
+    expect(state.snapshot.options?.[0]?.current_value).toBe('medium')
+
+    state = applySchedulerEvent(state, {
+      v: 1,
+      seq: 3,
+      ts: '2026-12-29T10:01:02.000Z',
+      session_id: 'sess-1',
+      type: 'options.updated',
+      options: [
+        {
+          id: 'effort',
+          name: 'Effort',
+          category: 'effort',
+          option_type: 'select',
+          choices: [
+            { value: 'medium', label: 'Medium' },
+            { value: 'high', label: 'High' },
+          ],
+          default_value: 'high',
+          current_value: 'high',
+        },
+      ],
+    })
+    expect(state.snapshot.options?.[0]?.current_value).toBe('high')
+    expect(state.record.options.effort).toBe('high')
+  })
 })

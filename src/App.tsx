@@ -230,7 +230,15 @@ function buildComposerProps(args: {
         onResume={(id) => void store.resumeSession(id)}
       />
     ),
-    toolbarStart: <SessionComposerToolbarStart timeline={activeSession} plugin={activePlugin} />,
+    toolbarStart: (
+      <SessionComposerToolbarStart
+        timeline={activeSession}
+        plugin={activePlugin}
+        controlsDisabled={terminal || snap.health.status !== 'connected'}
+        updating={snap.updatingSessionIds.has(sid)}
+        onUpdateSession={(patch) => store.updateSessionConfig(sid, patch)}
+      />
+    ),
   }
 }
 

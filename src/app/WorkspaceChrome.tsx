@@ -8,9 +8,10 @@ import RefreshIcon from '@mui/icons-material/Refresh'
 import StorefrontIcon from '@mui/icons-material/Storefront'
 import { formatUsageSummary, type SessionTimelineState } from '../scheduler/eventReducer'
 import { formatSessionStateLabel, shortenDirectoryPath } from '../scheduler/mappers'
-import type { PluginSummary } from '../scheduler/types'
+import type { PluginSummary, UpdateSessionParams } from '../scheduler/types'
 import { SettingsPill } from '../ui/settings/SettingsSurfaces'
 import type { SchedulerConnectionStatus } from '../ui/settings/SchedulerConnectionPanel'
+import { SessionHotControls } from './SessionHotControls'
 
 export function SidebarHeaderActions(props: {
   disabled: boolean
@@ -133,14 +134,26 @@ export function SessionComposerTopSlot(props: {
 export function SessionComposerToolbarStart(props: {
   timeline: SessionTimelineState
   plugin: PluginSummary | null
+  controlsDisabled?: boolean
+  updating?: boolean
+  onUpdateSession?: (patch: UpdateSessionParams) => void | Promise<unknown>
 }) {
-  const { timeline, plugin } = props
+  const { timeline, plugin, controlsDisabled = false, updating = false, onUpdateSession } = props
   const usageText = formatUsageSummary(timeline.snapshot.usage)
   const shortCwd = shortenDirectoryPath(timeline.record.cwd)
 
   return (
-    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5, minWidth: 0 }}>
+    <>
       <SettingsPill tone="selected">{plugin?.name || timeline.record.plugin_id}</SettingsPill>
+      {onUpdateSession ? (
+        <SessionHotControls
+          timeline={timeline}
+          plugin={plugin}
+          disabled={controlsDisabled}
+          updating={updating}
+          onUpdateSession={onUpdateSession}
+        />
+      ) : null}
       <SettingsPill tone={timeline.snapshot.state === 'error' ? 'danger' : 'muted'}>
         {formatSessionStateLabel(timeline.snapshot.state)}
       </SettingsPill>
@@ -156,6 +169,6 @@ export function SessionComposerToolbarStart(props: {
           {usageText}
         </Typography>
       ) : null}
-    </Stack>
+    </>
   )
 }

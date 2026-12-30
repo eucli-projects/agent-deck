@@ -61,6 +61,7 @@ export type DeckStoreSnapshot = {
   attachmentsBySessionId: Record<string, ComposerImageAttachment[]>
   interjectionsBySessionId: Record<string, ComposerInterjectionItem[]>
   sendingSessionIds: ReadonlySet<string>
+  updatingSessionIds: ReadonlySet<string>
   submittingPermissions: Record<string, string>
   submittingElicitations: ReadonlySet<string>
   newSessionDialog: NewSessionDialogState
@@ -139,6 +140,7 @@ export function createInitialDeckSnapshot(options: DeckStoreOptions): DeckStoreS
     attachmentsBySessionId: {},
     interjectionsBySessionId: {},
     sendingSessionIds: new Set<string>(),
+    updatingSessionIds: new Set<string>(),
     submittingPermissions: {},
     submittingElicitations: new Set<string>(),
     newSessionDialog: defaultNewSessionDialog(),

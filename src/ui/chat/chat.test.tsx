@@ -381,4 +381,45 @@ describe('Wave 2A 对话交互、工具块、权限审批与结构化表单', ()
     })
     expect(errorBar.textContent).toContain('stderr: broken pipe')
   })
+
+  it('ChatMessageRow 使助手消息无外层卡片底色与阴影，用户短消息为圆角矩形而非半圆胶囊', () => {
+    const messages: ChatMessageView[] = [
+      { id: 'u-short', sender: 'user', text: '你好' },
+      {
+        id: 'a-plain',
+        sender: 'assistant',
+        authorName: 'Antigravity',
+        blocks: [{ kind: 'text', id: 't1', text: '你好，有什么可以帮你？' }],
+      },
+      { id: 's-note', sender: 'system', text: '调度提示' },
+    ]
+
+    renderInTheme(<ChatMessageList messages={messages} sessionKey="style-check" />)
+
+    const userRow = host!.querySelector('[data-message-id="u-short"]') as HTMLElement
+    const userPaper = userRow.querySelector('[data-message-surface]') as HTMLElement
+    expect(userPaper).toBeTruthy()
+    expect(userPaper.getAttribute('data-message-surface')).toBe('card')
+    const userStyle = getComputedStyle(userPaper)
+    expect(userStyle.borderRadius).toBe('14px')
+
+    const assistantRow = host!.querySelector('[data-message-id="a-plain"]') as HTMLElement
+    const assistantPaper = assistantRow.querySelector('[data-message-surface]') as HTMLElement
+    expect(assistantPaper).toBeTruthy()
+    expect(assistantPaper.getAttribute('data-message-surface')).toBe('transparent')
+    const assistantStyle = getComputedStyle(assistantPaper)
+    expect(['transparent', 'rgba(0, 0, 0, 0)']).toContain(assistantStyle.backgroundColor)
+    expect(assistantStyle.backgroundImage).toBe('none')
+    expect(assistantStyle.boxShadow).toBe('none')
+    expect(['0px', '0']).toContain(assistantStyle.borderRadius)
+    expect(assistantRow.textContent).toContain('你好，有什么可以帮你？')
+
+    const systemRow = host!.querySelector('[data-message-id="s-note"]') as HTMLElement
+    const systemPaper = systemRow.querySelector('[data-message-surface]') as HTMLElement
+    expect(systemPaper).toBeTruthy()
+    expect(systemPaper.getAttribute('data-message-surface')).toBe('card')
+    const systemStyle = getComputedStyle(systemPaper)
+    expect(systemStyle.borderRadius).toBe('14px')
+    expect(systemStyle.boxShadow).toBe('none')
+  })
 })

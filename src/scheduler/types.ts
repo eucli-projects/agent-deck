@@ -314,6 +314,11 @@ export type ResumeSessionParams = {
   env?: Record<string, string>
 }
 
+export type UpdateSessionParams = {
+  options?: Record<string, unknown>
+  permission_policy?: PermissionPolicy
+}
+
 export type SendPromptParams = {
   text?: string
   blocks?: PromptInputBlock[]

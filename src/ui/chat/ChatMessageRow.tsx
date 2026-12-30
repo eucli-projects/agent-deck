@@ -259,9 +259,39 @@ function renderAssistantBlock(
 }
 
 const SENDER_LAYOUT = {
-  user: { justify: 'flex-end' as const, defaultAuthor: '你', bg: 'var(--deck-accent-soft)', fullWidth: false },
-  system: { justify: 'center' as const, defaultAuthor: '系统', bg: 'var(--deck-surface-muted)', fullWidth: true },
-  assistant: { justify: 'flex-start' as const, defaultAuthor: 'Agent', bg: 'var(--deck-surface)', fullWidth: true },
+  user: {
+    justify: 'flex-end' as const,
+    defaultAuthor: '你',
+    bg: 'var(--deck-accent-soft)',
+    boxShadow: 'var(--deck-shadow-soft)',
+    borderRadius: '14px',
+    px: 1.75,
+    py: 1.15,
+    fullWidth: false,
+    surface: 'card' as const,
+  },
+  system: {
+    justify: 'center' as const,
+    defaultAuthor: '系统',
+    bg: 'var(--deck-surface-muted)',
+    boxShadow: 'none',
+    borderRadius: '14px',
+    px: 1.75,
+    py: 1.15,
+    fullWidth: true,
+    surface: 'card' as const,
+  },
+  assistant: {
+    justify: 'flex-start' as const,
+    defaultAuthor: 'Agent',
+    bg: 'transparent',
+    boxShadow: 'none',
+    borderRadius: 0,
+    px: 0.5,
+    py: 0.5,
+    fullWidth: true,
+    surface: 'transparent' as const,
+  },
 }
 
 function MessageBodyContent(props: ChatMessageRowProps) {
@@ -347,16 +377,18 @@ export const ChatMessageRow = React.memo(function ChatMessageRow(props: ChatMess
     >
       <Paper
         elevation={0}
+        data-message-surface={layout.surface}
         sx={{
           width: layout.fullWidth ? '100%' : 'auto',
           maxWidth: layout.fullWidth ? '100%' : '82%',
           minWidth: 0,
-          px: 1.75,
-          py: 1.35,
-          borderRadius: 3,
+          px: layout.px,
+          py: layout.py,
+          borderRadius: layout.borderRadius,
           bgcolor: layout.bg,
+          backgroundImage: 'none',
           color: 'var(--deck-text)',
-          boxShadow: 'var(--deck-shadow-soft)',
+          boxShadow: layout.boxShadow,
         }}
       >
         <Stack spacing={1} sx={{ minWidth: 0 }}>

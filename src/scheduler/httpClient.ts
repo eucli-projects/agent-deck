@@ -30,6 +30,7 @@ import type {
   SteerParams,
   SteerResult,
   StorePluginsResponse,
+  UpdateSessionParams,
 } from './types'
 
 export const SCHEDULER_HEALTH_TIMEOUT_MS = 8_000
@@ -252,6 +253,11 @@ export type SchedulerHttpClient = {
   createSession: (params: CreateSessionParams, signal?: AbortSignal) => Promise<SessionDetail>
   listSessions: (state?: SessionState, signal?: AbortSignal) => Promise<SessionsResponse>
   getSession: (sessionId: string, signal?: AbortSignal) => Promise<SessionDetail>
+  updateSession: (
+    sessionId: string,
+    params: UpdateSessionParams,
+    signal?: AbortSignal,
+  ) => Promise<SessionDetail>
   deleteSession: (
     sessionId: string,
     options?: { purge?: boolean },
@@ -298,7 +304,7 @@ export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): 
   const transferTimeoutMs = options.timeouts?.transferMs ?? SCHEDULER_TRANSFER_TIMEOUT_MS
 
   async function requestJson<T>(args: {
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     path: string
     authenticated?: boolean
     jsonBody?: unknown
@@ -499,6 +505,16 @@ export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): 
       return requestJson<SessionDetail>({
         method: 'GET',
         path: `/v1/sessions/${encodeSegment(sessionId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    updateSession(sessionId, params, signal) {
+      return requestJson<SessionDetail>({
+        method: 'PATCH',
+        path: `/v1/sessions/${encodeSegment(sessionId)}`,
+        jsonBody: params,
         timeoutMs: controlTimeoutMs,
         signal,
       })

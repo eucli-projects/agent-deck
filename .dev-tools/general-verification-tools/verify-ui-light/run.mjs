@@ -10,7 +10,6 @@
 //   5. 停机后端口关闭、哨兵主目录零越界与源码工作区零污染。
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
-import http from 'node:http'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -34,6 +33,7 @@ import {
   waitForCondition,
   waitForPageTarget,
 } from '../../common/node-cdp/index.mjs'
+import { MOCK_PLUGIN, startMockSchedulerServer } from './mockScheduler.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..', '..')
@@ -43,58 +43,10 @@ const IS_WINDOWS = process.platform === 'win32'
 const DEV_ENDPOINT_ROUTE = '/__agent_deck_dev_endpoint'
 const SIDECAR_EXE_NAME = IS_WINDOWS ? 'agent-deck-backend.exe' : 'agent-deck-backend'
 const SCREENSHOT_NAME = 'ui-light-verified.png'
+const CHAT_HOT_CONTROLS_SCREENSHOT_NAME = 'ui-light-chat-hot-controls.png'
 const REPORT_NAME = 'verify-ui-light.report.json'
 const MOCK_SCHEDULER_KEY = 'deck-ui-light-smoke-key-01'
 const DEV_ENDPOINT_PROBE_TIMEOUT_MS = 5_000
-const MOCK_PLUGIN = {
-  id: 'antigravity',
-  name: 'Antigravity Native ACP Plugin',
-  description: 'Mock Antigravity plugin for UI verification',
-  version: '0.1.0',
-  enabled: true,
-  running: false,
-  health: { status: 'ready' },
-  capabilities: {
-    resume: true,
-    multimodalImage: true,
-    steering: false,
-    elicitation: false,
-    configOptions: true,
-    commands: true,
-    plan: true,
-    usage: true,
-  },
-  options: [
-    {
-      id: 'model',
-      name: 'Model',
-      category: 'model',
-      option_type: 'select',
-      choices: [{ value: 'gemini-pro', label: 'Gemini Pro' }],
-      default_value: 'gemini-pro',
-    },
-    {
-      id: 'effort',
-      name: 'Effort',
-      category: 'effort',
-      option_type: 'select',
-      choices: [
-        { value: 'medium', label: 'Medium' },
-        { value: 'high', label: 'High' },
-      ],
-      default_value: 'high',
-    },
-    {
-      id: 'sandbox',
-      name: 'Sandbox',
-      description: 'Run with sandbox restrictions',
-      category: 'other',
-      option_type: 'boolean',
-      default_value: false,
-    },
-  ],
-  user_config: {},
-}
 
 const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
 
@@ -147,70 +99,44 @@ function buildBackend(tempDir) {
   return backendExe
 }
 
-function startMockSchedulerServer(port, expectedKey) {
-  return new Promise((resolve, reject) => {
-    const stats = { healthCalls: 0, pluginsCalls: 0, sessionsCalls: 0, authRejected: 0 }
-    const server = http.createServer((req, res) => {
-      res.setHeader('Access-Control-Allow-Origin', '*')
-      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept')
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-      if (req.method === 'OPTIONS') {
-        res.statusCode = 204
-        res.end()
-        return
-      }
-      const pathname = new URL(req.url || '/', `http://127.0.0.1:${port}`).pathname
-      const sendJson = (status, body) => {
-        res.statusCode = status
-        res.setHeader('Content-Type', 'application/json; charset=utf-8')
-        res.end(JSON.stringify(body))
-      }
-      if (pathname === '/health') {
-        stats.healthCalls += 1
-        sendJson(200, {
-          status: 'ok',
-          service: 'eucli-agent-scheduler',
-          version: '0.2.1-ui-light',
-          active_sessions: 0,
-          installed_plugins: 1,
-        })
-        return
-      }
-      const auth = String(req.headers.authorization || '')
-      if (auth !== `Bearer ${expectedKey}`) {
-        stats.authRejected += 1
-        sendJson(401, { error: { code: 'unauthorized', message: 'invalid bearer key' } })
-        return
-      }
-      if (pathname === '/v1/plugins') {
-        stats.pluginsCalls += 1
-        sendJson(200, { plugins: [MOCK_PLUGIN] })
-        return
-      }
-      if (pathname === `/v1/plugins/${MOCK_PLUGIN.id}`) {
-        sendJson(200, { plugin: MOCK_PLUGIN, options: MOCK_PLUGIN.options })
-        return
-      }
-      if (pathname === '/v1/sessions') {
-        stats.sessionsCalls += 1
-        sendJson(200, { sessions: [] })
-        return
-      }
-      sendJson(404, { error: { code: 'not_found', message: `unknown route ${pathname}` } })
-    })
-    server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => {
-      resolve({
-        url: `http://127.0.0.1:${port}`,
-        stats,
-        close: () =>
-          new Promise((done) => {
-            server.close(() => done())
-          }),
-      })
-    })
-  })
-}
+const CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION = `(() => {
+  const policyBtn = document.querySelector('[data-hot-control="permission-policy"]')
+  const modelBtn = document.querySelector('[data-hot-option-id="model"]')
+  const effortBtn = document.querySelector('[data-hot-option-id="effort"]')
+  const sandboxBtn = document.querySelector('[data-hot-option-id="sandbox"]')
+  const userRow = document.querySelector('[data-message-sender="user"]')
+  const userCard = userRow ? userRow.querySelector('[data-message-surface]') : null
+  const assistantRow = document.querySelector('[data-message-sender="assistant"]')
+  const assistantCard = assistantRow ? assistantRow.querySelector('[data-message-surface]') : null
+  const userStyle = userCard ? getComputedStyle(userCard) : null
+  const assistantStyle = assistantCard ? getComputedStyle(assistantCard) : null
+  const radiusPx = userStyle ? parseFloat(userStyle.borderTopLeftRadius || userStyle.borderRadius || '0') : null
+  return {
+    policyValue: policyBtn ? policyBtn.getAttribute('data-permission-policy') : null,
+    policyText: policyBtn ? (policyBtn.textContent || '').trim() : null,
+    modelValue: modelBtn ? modelBtn.getAttribute('data-hot-option-value') : null,
+    modelText: modelBtn ? (modelBtn.textContent || '').trim() : null,
+    effortValue: effortBtn ? effortBtn.getAttribute('data-hot-option-value') : null,
+    effortText: effortBtn ? (effortBtn.textContent || '').trim() : null,
+    hasSandboxPill: !!sandboxBtn,
+    user: userCard ? {
+      surface: userCard.getAttribute('data-message-surface'),
+      text: (userRow.textContent || '').trim(),
+      borderRadius: userStyle.borderRadius,
+      borderRadiusPx: radiusPx,
+      backgroundColor: userStyle.backgroundColor,
+    } : null,
+    assistant: assistantCard ? {
+      surface: assistantCard.getAttribute('data-message-surface'),
+      text: (assistantRow.textContent || '').trim(),
+      backgroundColor: assistantStyle.backgroundColor,
+      backgroundImage: assistantStyle.backgroundImage,
+      boxShadow: assistantStyle.boxShadow,
+      borderRadius: assistantStyle.borderRadius,
+      hasStreamingSpinner: !!assistantRow.querySelector('.MuiCircularProgress-root'),
+    } : null,
+  }
+})()`
 
 const INIT_ERROR_CAPTURE_SCRIPT = `
 window.__fwVerifyErrors = []
@@ -606,15 +532,120 @@ async function runVerification(options) {
       fs.mkdirSync(mirrorShotDir, { recursive: true })
       fs.copyFileSync(dialogShotPath, path.join(mirrorShotDir, 'ui-light-new-session-dialog.png'))
     }
-    await clickSelector(connection, "[data-testid='new-session-dialog'] button:has-text('取消')")
+
+    // 1.6 从新建会话弹窗创建会话 → 验证底栏高频热切换控件（Effort / 权限策略）与 Studio 风格消息气泡实测样式
+    await clickSelector(connection, "[data-testid='new-session-dialog'] button:has-text('创建会话')")
     await waitForCondition(
-      '新建会话弹窗关闭',
+      '创建会话后进入对话并挂载底栏热切换控件',
       async () => {
-        const state = await evaluate(connection, NEW_SESSION_DIALOG_GEOMETRY_EXPRESSION)
-        return state?.visible === false ? true : null
+        const state = await evaluate(connection, CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION)
+        return state?.policyValue === 'manual' &&
+          state?.modelValue === 'gemini-pro' &&
+          state?.effortValue === 'high' &&
+          state?.hasSandboxPill === false
+          ? state
+          : null
       },
-      { timeoutMs: 10_000, intervalMs: 120 },
+      { timeoutMs: 15_000, intervalMs: 150 },
     )
+
+    await clickSelector(connection, "[data-hot-option-id='effort']")
+    await waitForCondition(
+      'Effort 菜单展开',
+      async () =>
+        (await evaluate(
+          connection,
+          `Boolean(document.querySelector("[data-option-id='effort'][data-option-choice-value='medium']"))`,
+        )) || null,
+      { timeoutMs: 10_000, intervalMs: 100 },
+    )
+    await clickSelector(connection, "[data-option-id='effort'][data-option-choice-value='medium']")
+    await waitForCondition(
+      'Effort 热切换生效',
+      async () => {
+        const state = await evaluate(connection, CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION)
+        return state?.effortValue === 'medium' && String(state?.effortText || '').includes('Medium') ? state : null
+      },
+      { timeoutMs: 15_000, intervalMs: 150 },
+    )
+
+    await clickSelector(connection, "[data-hot-control='permission-policy']")
+    await waitForCondition(
+      '权限策略菜单展开',
+      async () =>
+        (await evaluate(
+          connection,
+          `Boolean(document.querySelector("[data-policy-option='auto_approve_reads']"))`,
+        )) || null,
+      { timeoutMs: 10_000, intervalMs: 100 },
+    )
+    await clickSelector(connection, "[data-policy-option='auto_approve_reads']")
+    await waitForCondition(
+      '权限策略热切换生效',
+      async () => {
+        const state = await evaluate(connection, CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION)
+        return state?.policyValue === 'auto_approve_reads' && String(state?.policyText || '').includes('放行只读')
+          ? state
+          : null
+      },
+      { timeoutMs: 15_000, intervalMs: 150 },
+    )
+
+    await fillSelector(connection, "[data-area='chat-composer'] textarea", '你好')
+    await clickSelector(connection, "[data-send-mode='send']")
+    const chatState = await waitForCondition(
+      '用户消息与透明助手回复渲染完成',
+      async () => {
+        const state = await evaluate(connection, CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION)
+        return state?.user &&
+          String(state.user.text).includes('你好') &&
+          state?.assistant &&
+          String(state.assistant.text).includes('Agent Deck') &&
+          state.assistant.hasStreamingSpinner === false
+          ? state
+          : null
+      },
+      { timeoutMs: 15_000, intervalMs: 150 },
+    )
+    report.details.chatHotControlsAndStyles = {
+      chatState,
+      patchCalls: mockScheduler.stats.patchCalls,
+      patchBodies: mockScheduler.stats.patchBodies,
+      promptCalls: mockScheduler.stats.promptCalls,
+    }
+    report.checks.composerHotControlsPatched =
+      mockScheduler.stats.patchCalls >= 2 &&
+      mockScheduler.stats.patchBodies.some((b) => b?.options?.effort === 'medium') &&
+      mockScheduler.stats.patchBodies.some((b) => b?.permission_policy === 'auto_approve_reads') &&
+      chatState.hasSandboxPill === false &&
+      chatState.effortValue === 'medium' &&
+      chatState.policyValue === 'auto_approve_reads'
+    report.checks.assistantMessageTransparentNoCard =
+      chatState.assistant?.surface === 'transparent' &&
+      (chatState.assistant?.backgroundColor === 'rgba(0, 0, 0, 0)' ||
+        chatState.assistant?.backgroundColor === 'transparent') &&
+      chatState.assistant?.backgroundImage === 'none' &&
+      chatState.assistant?.boxShadow === 'none'
+    report.checks.userShortBubbleRoundedRectNotPill =
+      chatState.user?.surface === 'card' &&
+      typeof chatState.user?.borderRadiusPx === 'number' &&
+      chatState.user.borderRadiusPx > 0 &&
+      chatState.user.borderRadiusPx <= 18
+
+    await waitForCondition(
+      '等待悬浮 Toast 消隐后再截对话与底栏热切换控件图',
+      async () => {
+        const hasToast = await evaluate(connection, `Boolean(document.querySelector('[data-toast]'))`)
+        return hasToast === false ? true : null
+      },
+      { timeoutMs: 12_000, intervalMs: 200 },
+    )
+    const chatShotPath = path.join(session.evidenceDir, CHAT_HOT_CONTROLS_SCREENSHOT_NAME)
+    await captureScreenshot(connection, chatShotPath)
+    if (mirrorShotDir) {
+      fs.mkdirSync(mirrorShotDir, { recursive: true })
+      fs.copyFileSync(chatShotPath, path.join(mirrorShotDir, CHAT_HOT_CONTROLS_SCREENSHOT_NAME))
+    }
     await clickSelector(connection, "button[aria-label='打开设置']")
 
     // 2. 颜色主题预设切换 + 色板等高 + 自绘滑块交互与轨道校验

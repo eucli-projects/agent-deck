@@ -5,16 +5,20 @@ import {
   FormControl,
   FormControlLabel,
   IconButton,
+  InputAdornment,
   InputLabel,
   MenuItem,
   Select,
   Stack,
   Switch,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import VisibilityIcon from '@mui/icons-material/Visibility'
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
 import {
   arrayItemSeed,
   buildArrayItemFields,
@@ -104,9 +108,17 @@ function parseJsonText(text: string): { ok: true; value: unknown } | { ok: false
   }
 }
 
+const SECRET_FIELD_KEY_PATTERN = /(?:apikey|api_key|token|secret|password)$/i
+
+function isSecretConfigFieldKey(key: string): boolean {
+  return SECRET_FIELD_KEY_PATTERN.test(key.trim())
+}
+
 type FieldControlSharedProps = {
   field: ConfigField
   disabled: boolean
+  revealedPaths: Readonly<Record<string, boolean>>
+  onToggleSecretPath: (pathKey: string) => void
   onSetValue: (path: string[], value: unknown) => void
   onRemoveValue: (path: string[]) => void
 }
@@ -164,7 +176,7 @@ function ConfigJsonField(props: {
 }
 
 function ConfigObjectField(props: FieldControlSharedProps & { hasValue: boolean; helper: string }) {
-  const { field, hasValue, helper, disabled, onSetValue, onRemoveValue } = props
+  const { field, hasValue, helper, disabled, revealedPaths, onToggleSecretPath, onSetValue, onRemoveValue } = props
   const childFields = buildObjectChildFields(field.schema, field.currentValue, field.path, field.defaultValue)
 
   return (
@@ -196,6 +208,8 @@ function ConfigObjectField(props: FieldControlSharedProps & { hasValue: boolean;
                 key={child.path.join('.')}
                 field={child}
                 disabled={disabled}
+                revealedPaths={revealedPaths}
+                onToggleSecretPath={onToggleSecretPath}
                 onSetValue={onSetValue}
                 onRemoveValue={onRemoveValue}
               />
@@ -238,7 +252,7 @@ function ConfigStringListField(props: FieldControlSharedProps & { hasValue: bool
 }
 
 function ConfigObjectListField(props: FieldControlSharedProps & { hasValue: boolean; helper: string }) {
-  const { field, hasValue, helper, disabled, onSetValue, onRemoveValue } = props
+  const { field, hasValue, helper, disabled, revealedPaths, onToggleSecretPath, onSetValue, onRemoveValue } = props
   const itemSchema = plainObject(field.schema.items)
   const itemTitle = field.itemTitle || '条目'
   const items = Array.isArray(field.currentValue) ? field.currentValue : []
@@ -311,6 +325,8 @@ function ConfigObjectListField(props: FieldControlSharedProps & { hasValue: bool
                               key={child.path.join('.')}
                               field={child}
                               disabled={disabled}
+                              revealedPaths={revealedPaths}
+                              onToggleSecretPath={onToggleSecretPath}
                               onSetValue={onSetValue}
                               onRemoveValue={onRemoveValue}
                             />
@@ -424,19 +440,70 @@ function ConfigEnumField(props: FieldControlSharedProps & { hasValue: boolean; d
   )
 }
 
+function SecretFieldAdornment(props: {
+  label: string
+  visible: boolean
+  onToggle: () => void
+}) {
+  const actionLabel = props.visible ? `隐藏 ${props.label}` : `显示 ${props.label}`
+  return (
+    <InputAdornment position="end">
+      <Tooltip title={actionLabel}>
+        <IconButton
+          size="small"
+          aria-label={actionLabel}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={props.onToggle}
+        >
+          {props.visible ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+        </IconButton>
+      </Tooltip>
+    </InputAdornment>
+  )
+}
+
 function ConfigScalarField(props: FieldControlSharedProps & { hasValue: boolean; displayValue: unknown; helper: string; labelText: string }) {
-  const { field, hasValue, displayValue, helper, labelText, disabled, onSetValue, onRemoveValue } = props
+  const {
+    field,
+    hasValue,
+    displayValue,
+    helper,
+    labelText,
+    disabled,
+    revealedPaths,
+    onToggleSecretPath,
+    onSetValue,
+    onRemoveValue,
+  } = props
+  const pathKey = field.path.join('.')
+  const isSecret = field.type === 'string' && isSecretConfigFieldKey(field.key)
+  const secretVisible = Boolean(revealedPaths[pathKey])
+  const inputType = field.type === 'number' ? 'number' : isSecret && !secretVisible ? 'password' : 'text'
+
   return (
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'flex-start' }}>
       <TextField
         size="small"
         label={labelText}
-        type={field.type === 'number' ? 'number' : 'text'}
+        type={inputType}
         value={displayValue == null ? '' : String(displayValue)}
         disabled={disabled}
         placeholder={field.defaultValue == null ? '' : String(field.defaultValue)}
         helperText={helper}
-        inputProps={{ 'aria-label': field.label }}
+        slotProps={{
+          htmlInput: { 'aria-label': field.label },
+          input: isSecret
+            ? {
+                endAdornment: (
+                  <SecretFieldAdornment
+                    label={field.label}
+                    visible={secretVisible}
+                    onToggle={() => onToggleSecretPath(pathKey)}
+                  />
+                ),
+              }
+            : undefined,
+        }}
         onChange={(event) => {
           if (field.type !== 'number') {
             onSetValue(field.path, event.target.value)
@@ -456,23 +523,21 @@ function ConfigScalarField(props: FieldControlSharedProps & { hasValue: boolean;
 }
 
 function ConfigFieldControl(props: FieldControlSharedProps) {
-  const { field, disabled, onSetValue, onRemoveValue } = props
+  const { field, disabled, revealedPaths, onToggleSecretPath, onSetValue, onRemoveValue } = props
   const hasValue = !isBlankConfigValue(field.currentValue)
   const displayValue = hasValue ? field.currentValue : field.defaultValue
   const helper = configFieldHelper(field, hasValue)
   const labelText = `${field.label}${field.required ? ' *' : ''}`
+  const shared = { field, disabled, revealedPaths, onToggleSecretPath, onSetValue, onRemoveValue }
 
   if (field.type === 'boolean') {
     return (
       <ConfigBooleanField
-        field={field}
+        {...shared}
         hasValue={hasValue}
         displayValue={displayValue}
         helper={helper}
         labelText={labelText}
-        disabled={disabled}
-        onSetValue={onSetValue}
-        onRemoveValue={onRemoveValue}
       />
     )
   }
@@ -480,43 +545,22 @@ function ConfigFieldControl(props: FieldControlSharedProps) {
   if (field.enumOptions.length > 0) {
     return (
       <ConfigEnumField
-        field={field}
+        {...shared}
         hasValue={hasValue}
         displayValue={displayValue}
         helper={helper}
         labelText={labelText}
-        disabled={disabled}
-        onSetValue={onSetValue}
-        onRemoveValue={onRemoveValue}
       />
     )
   }
 
   if (field.type === 'object') {
-    return (
-      <ConfigObjectField
-        field={field}
-        hasValue={hasValue}
-        helper={helper}
-        disabled={disabled}
-        onSetValue={onSetValue}
-        onRemoveValue={onRemoveValue}
-      />
-    )
+    return <ConfigObjectField {...shared} hasValue={hasValue} helper={helper} />
   }
 
   if (field.type === 'array') {
     if (field.itemKind === 'object') {
-      return (
-        <ConfigObjectListField
-          field={field}
-          hasValue={hasValue}
-          helper={helper}
-          disabled={disabled}
-          onSetValue={onSetValue}
-          onRemoveValue={onRemoveValue}
-        />
-      )
+      return <ConfigObjectListField {...shared} hasValue={hasValue} helper={helper} />
     }
     if (field.itemKind === 'other') {
       return (
@@ -530,28 +574,16 @@ function ConfigFieldControl(props: FieldControlSharedProps) {
         />
       )
     }
-    return (
-      <ConfigStringListField
-        field={field}
-        hasValue={hasValue}
-        helper={helper}
-        disabled={disabled}
-        onSetValue={onSetValue}
-        onRemoveValue={onRemoveValue}
-      />
-    )
+    return <ConfigStringListField {...shared} hasValue={hasValue} helper={helper} />
   }
 
   return (
     <ConfigScalarField
-      field={field}
+      {...shared}
       hasValue={hasValue}
       displayValue={displayValue}
       helper={helper}
       labelText={labelText}
-      disabled={disabled}
-      onSetValue={onSetValue}
-      onRemoveValue={onRemoveValue}
     />
   )
 }
@@ -567,6 +599,11 @@ export function ConfigFieldsForm(props: ConfigFieldsFormProps) {
     onSetValue,
     onRemoveValue,
   } = props
+  const [revealedPaths, setRevealedPaths] = React.useState<Record<string, boolean>>({})
+
+  const handleToggleSecretPath = React.useCallback((pathKey: string) => {
+    setRevealedPaths((prev) => ({ ...prev, [pathKey]: !prev[pathKey] }))
+  }, [])
 
   const fields = buildConfigFields(schema, defaultConfig, draftConfig)
   if (!fields.length) {
@@ -584,6 +621,8 @@ export function ConfigFieldsForm(props: ConfigFieldsFormProps) {
           key={field.path.join('.')}
           field={field}
           disabled={disabled}
+          revealedPaths={revealedPaths}
+          onToggleSecretPath={handleToggleSecretPath}
           onSetValue={onSetValue}
           onRemoveValue={onRemoveValue}
         />

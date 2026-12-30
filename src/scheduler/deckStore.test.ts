@@ -572,4 +572,130 @@ describe('DeckStore 调度状态与交互编排', () => {
     expect(store.getSnapshot().health.clientVersion).toBe(packageJson.version)
     store.dispose()
   })
+
+  it('updateSessionConfig 支持会话中热切换权限策略与动态选项，并遵循失败绝不伪造状态原则', async () => {
+    const sse = createControllableSseStream()
+    const patches: unknown[] = []
+    const notices: Array<{ msg: string; kind?: string }> = []
+    let failNextPatch = false
+    let currentDetail: SessionDetail = {
+      ...makeSession('sess-live', 'idle'),
+      record: {
+        ...makeSession('sess-live', 'idle').record,
+        options: { model: 'gpt-5', effort: 'high' },
+        permission_policy: 'manual',
+      },
+      snapshot: {
+        ...makeSession('sess-live', 'idle').snapshot,
+        options: [
+          {
+            id: 'effort',
+            name: 'Effort',
+            category: 'effort',
+            option_type: 'select',
+            choices: [
+              { value: 'medium', label: 'Medium' },
+              { value: 'high', label: 'High' },
+            ],
+            default_value: 'high',
+            current_value: 'high',
+          },
+        ],
+      },
+    }
+
+    const applyPatch = (rawBody: unknown): Response => {
+      const body = JSON.parse(String(rawBody || '{}')) as {
+        permission_policy?: SessionDetail['record']['permission_policy']
+        options?: Record<string, unknown>
+      }
+      patches.push(body)
+      if (failNextPatch) {
+        return jsonRes({ error: { code: 'invalid_input', message: '不支持该选项取值' } }, 400)
+      }
+      const nextOptions = { ...currentDetail.record.options, ...(body.options ?? {}) }
+      currentDetail = {
+        ...currentDetail,
+        record: {
+          ...currentDetail.record,
+          permission_policy: body.permission_policy ?? currentDetail.record.permission_policy,
+          options: nextOptions,
+        },
+        snapshot: {
+          ...currentDetail.snapshot,
+          options: currentDetail.snapshot.options?.map((o) =>
+            o.id in nextOptions ? { ...o, current_value: nextOptions[o.id] } : o,
+          ),
+        },
+      }
+      return jsonRes(currentDetail)
+    }
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.6.0',
+          active_sessions: 1,
+          installed_plugins: 1,
+        })
+      }
+      if (method === 'GET' && url.endsWith('/v1/plugins')) return jsonRes({ plugins: [makePlugin()] })
+      if (method === 'GET' && url.endsWith('/v1/sessions')) return jsonRes({ sessions: [currentDetail] })
+      if (url.includes('/v1/sessions/sess-live/events')) {
+        return jsonRes({
+          events: [
+            {
+              v: 1,
+              seq: 1,
+              ts: '2026-12-29T10:00:01.000Z',
+              session_id: 'sess-live',
+              turn: 1,
+              type: 'prompt.received',
+              text: '历史消息应保留',
+            },
+          ],
+        })
+      }
+      if (url.includes('/v1/sessions/sess-live/stream')) return new Response(sse.stream, { status: 200 })
+      if (method === 'PATCH' && url.endsWith('/v1/sessions/sess-live')) return applyPatch(init?.body)
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl: fetchMock,
+      notify: (msg, kind) => notices.push({ msg, kind }),
+    })
+
+    await store.connectAndSync()
+    await store.selectSession('sess-live')
+    expect(store.getSnapshot().sessionsById['sess-live'].messages).toHaveLength(1)
+
+    const ok = await store.updateSessionConfig('sess-live', {
+      permission_policy: 'auto_approve_reads',
+      options: { effort: 'medium' },
+    })
+    expect(ok).toBe(true)
+    expect(patches).toEqual([{ permission_policy: 'auto_approve_reads', options: { effort: 'medium' } }])
+    expect(store.getSnapshot().updatingSessionIds.has('sess-live')).toBe(false)
+    expect(store.getSnapshot().sessionsById['sess-live'].record.permission_policy).toBe('auto_approve_reads')
+    expect(store.getSnapshot().sessionsById['sess-live'].record.options.effort).toBe('medium')
+    expect(store.getSnapshot().sessionsById['sess-live'].messages).toHaveLength(1)
+    expect(notices.some((n) => n.kind === 'success' && n.msg.includes('已更新会话运行配置'))).toBe(true)
+
+    // 失败场景：严禁伪造更新后的状态
+    failNextPatch = true
+    const failed = await store.updateSessionConfig('sess-live', { permission_policy: 'auto_deny' })
+    expect(failed).toBe(false)
+    expect(store.getSnapshot().updatingSessionIds.has('sess-live')).toBe(false)
+    expect(store.getSnapshot().sessionsById['sess-live'].record.permission_policy).toBe('auto_approve_reads')
+    expect(notices.some((n) => n.kind === 'error' && n.msg.includes('不支持该选项取值'))).toBe(true)
+
+    sse.close()
+    store.dispose()
+  })
 })
