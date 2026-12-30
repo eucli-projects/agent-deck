@@ -1,6 +1,5 @@
 import * as React from 'react'
-import { Box, Button, CircularProgress, Collapse, IconButton, Paper, Stack, Tooltip, Typography } from '@mui/material'
-import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import { Box, Button, Collapse, Paper, Stack, Typography } from '@mui/material'
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline'
 import ExpandLessIcon from '@mui/icons-material/ExpandLess'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
@@ -9,6 +8,7 @@ import type { RenderSafetyPolicy } from '../../render/types'
 import type { UnifiedRenderEngine } from '../../render/unified/engine'
 import type { ImageViewerItem } from '../dialogs/ImageDialog'
 import { AssistantReasoningPanel } from './AssistantReasoningPanel'
+import { ChatMessageActionBar } from './ChatMessageActionBar'
 import { ElicitationFormCard } from './ElicitationFormCard'
 import { PermissionApprovalCard } from './PermissionApprovalCard'
 import { ToolCallBlock } from './ToolCallBlock'
@@ -315,58 +315,41 @@ function MessageBodyContent(props: ChatMessageRowProps) {
   })
 }
 
-function MessageHeader(props: {
-  authorLabel: string
-  timestampText?: string
-  metaText?: string
-  streaming?: boolean
-  copyableText: string
-  onCopyText?: (text: string) => void
-}) {
-  const { authorLabel, timestampText, metaText, streaming, copyableText, onCopyText } = props
-  return (
-    <Stack direction="row" spacing={0.85} alignItems="center" sx={{ minWidth: 0 }}>
-      <Typography variant="caption" sx={{ fontWeight: 900, color: 'var(--deck-text)' }} noWrap>
-        {authorLabel}
-      </Typography>
-      {streaming ? <CircularProgress size={12} thickness={5} /> : null}
-      {metaText ? (
-        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)' }} noWrap>
-          {metaText}
-        </Typography>
-      ) : null}
-      <Box sx={{ flex: 1, minWidth: 4 }} />
-      {timestampText ? (
-        <Typography
-          variant="caption"
-          sx={{ color: 'var(--deck-text-muted)', fontVariantNumeric: 'tabular-nums' }}
-          noWrap
-        >
-          {timestampText}
-        </Typography>
-      ) : null}
-      {onCopyText && copyableText ? (
-        <Tooltip title="复制消息">
-          <IconButton
-            size="small"
-            aria-label="复制消息"
-            onClick={() => onCopyText(copyableText)}
-            sx={{ p: 0.35, color: 'var(--deck-text-muted)' }}
-          >
-            <ContentCopyIcon sx={{ fontSize: 15 }} />
-          </IconButton>
-        </Tooltip>
-      ) : null}
-    </Stack>
-  )
+function buildBottomMetaText(message: ChatMessageView): string {
+  const parts: string[] = []
+  if (message.sender === 'assistant' && message.authorName?.trim()) {
+    parts.push(message.authorName.trim())
+  }
+  if (message.metaText?.trim()) {
+    parts.push(message.metaText.trim())
+  }
+  if (message.timestampText?.trim()) {
+    parts.push(message.timestampText.trim())
+  }
+  return parts.join(' · ')
 }
 
-// 单条对话消息行：区分用户 / 助手 / 系统视图，整合富文本块、思考、工具、审批、提问与错误条。
+// 单条对话消息行：区分用户 / 助手 / 系统视图，正文居上，元数据与悬停操作栏沉底。
 export const ChatMessageRow = React.memo(function ChatMessageRow(props: ChatMessageRowProps) {
   const { message, onOpenImage, onCopyText } = props
   const layout = SENDER_LAYOUT[message.sender]
+  const isUser = message.sender === 'user'
   const copyableText = collectCopyableText(message)
   const attachments = message.attachments ?? []
+  const bottomMetaText = buildBottomMetaText(message)
+
+  const [isRowHovered, setIsRowHovered] = React.useState(false)
+  const [isRowFocusWithin, setIsRowFocusWithin] = React.useState(false)
+  const handleRowMouseEnter = React.useCallback(() => setIsRowHovered(true), [])
+  const handleRowMouseLeave = React.useCallback(() => setIsRowHovered(false), [])
+  const handleRowFocus = React.useCallback(() => setIsRowFocusWithin(true), [])
+  const handleRowBlur = React.useCallback((event: React.FocusEvent<HTMLElement>) => {
+    const nextTarget = event.relatedTarget
+    if (!(nextTarget instanceof Node) || !event.currentTarget.contains(nextTarget)) {
+      setIsRowFocusWithin(false)
+    }
+  }, [])
+  const actionBarRevealed = isRowHovered || isRowFocusWithin
 
   return (
     <Stack
@@ -374,39 +357,61 @@ export const ChatMessageRow = React.memo(function ChatMessageRow(props: ChatMess
       justifyContent={layout.justify}
       data-message-id={message.id}
       data-message-sender={message.sender}
+      tabIndex={0}
+      onMouseEnter={handleRowMouseEnter}
+      onMouseLeave={handleRowMouseLeave}
+      onFocus={handleRowFocus}
+      onBlur={handleRowBlur}
+      sx={{ outline: 'none' }}
     >
-      <Paper
-        elevation={0}
-        data-message-surface={layout.surface}
+      <Box
         sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: isUser ? 'flex-end' : 'stretch',
           width: layout.fullWidth ? '100%' : 'auto',
           maxWidth: layout.fullWidth ? '100%' : '82%',
           minWidth: 0,
-          px: layout.px,
-          py: layout.py,
-          borderRadius: layout.borderRadius,
-          bgcolor: layout.bg,
-          backgroundImage: 'none',
-          color: 'var(--deck-text)',
-          boxShadow: layout.boxShadow,
         }}
       >
-        <Stack spacing={1} sx={{ minWidth: 0 }}>
-          <MessageHeader
-            authorLabel={message.authorName || layout.defaultAuthor}
-            timestampText={message.timestampText}
-            metaText={message.metaText}
-            streaming={message.streaming}
-            copyableText={copyableText}
-            onCopyText={onCopyText}
-          />
-          {attachments.length > 0 ? (
-            <MessageAttachmentsStrip attachments={attachments} onOpenImage={onOpenImage} />
-          ) : null}
-          <MessageBodyContent {...props} />
-          {message.error ? <MessageErrorBar error={message.error} /> : null}
-        </Stack>
-      </Paper>
+        <Paper
+          elevation={0}
+          data-message-surface={layout.surface}
+          sx={{
+            width: layout.fullWidth ? '100%' : 'auto',
+            maxWidth: '100%',
+            minWidth: 0,
+            px: layout.px,
+            py: layout.py,
+            borderRadius: layout.borderRadius,
+            bgcolor: layout.bg,
+            backgroundImage: 'none',
+            color: 'var(--deck-text)',
+            boxShadow: layout.boxShadow,
+          }}
+        >
+          <Stack spacing={1} sx={{ minWidth: 0 }}>
+            {message.sender === 'system' && message.authorName ? (
+              <Typography variant="caption" sx={{ fontWeight: 800, color: 'var(--deck-text-muted)' }}>
+                {message.authorName}
+              </Typography>
+            ) : null}
+            {attachments.length > 0 ? (
+              <MessageAttachmentsStrip attachments={attachments} onOpenImage={onOpenImage} />
+            ) : null}
+            <MessageBodyContent {...props} />
+            {message.error ? <MessageErrorBar error={message.error} /> : null}
+          </Stack>
+        </Paper>
+
+        <ChatMessageActionBar
+          revealed={actionBarRevealed}
+          metaText={bottomMetaText}
+          streaming={Boolean(message.streaming)}
+          copyableText={copyableText}
+          onCopyText={onCopyText}
+        />
+      </Box>
     </Stack>
   )
 })

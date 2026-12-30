@@ -23,15 +23,28 @@ export const PERMISSION_POLICY_OPTIONS: readonly PermissionPolicyOption[] = [
   { value: 'auto_deny', label: '全部自动拒绝', shortLabel: '全部拒绝', hint: '严格只读沙箱，自动拒绝任何需权限操作' },
 ]
 
+const EXCLUSIVE_OPTION_CATEGORIES = new Set(['model', 'effort', 'mode'])
+
+function isSelectableOption(opt: OptionDescriptor): boolean {
+  return opt.option_type === 'select' && (opt.choices?.length ?? 0) > 0
+}
+
 export function resolveSelectableRuntimeOptions(
   timeline: SessionTimelineState,
   plugin: PluginSummary | null,
 ): OptionDescriptor[] {
-  const source =
-    timeline.snapshot.options && timeline.snapshot.options.length > 0
-      ? timeline.snapshot.options
-      : (plugin?.options ?? [])
-  return source.filter((opt) => opt.option_type === 'select' && (opt.choices?.length ?? 0) > 0)
+  const snapshotOpts = timeline.snapshot.options
+  const source = snapshotOpts && snapshotOpts.length > 0 ? snapshotOpts : (plugin?.options ?? [])
+  const seenIds = new Set<string>()
+  const seenCategories = new Set<string>()
+  return source.filter((opt) => {
+    if (!isSelectableOption(opt) || seenIds.has(opt.id)) return false
+    const category = opt.category?.trim() ?? ''
+    if (EXCLUSIVE_OPTION_CATEGORIES.has(category) && seenCategories.has(category)) return false
+    seenIds.add(opt.id)
+    if (category) seenCategories.add(category)
+    return true
+  })
 }
 
 function resolveCurrentOptionValue(

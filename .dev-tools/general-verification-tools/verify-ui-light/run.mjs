@@ -100,18 +100,36 @@ function buildBackend(tempDir) {
 }
 
 const CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION = `(() => {
+  const chatMain = document.querySelector('[data-area="chat-main"]')
+  const floatingLayer = document.querySelector('[data-area="floating-composer-layer"]')
+  const composerEl = document.querySelector('[data-area="chat-composer"]')
+  const toolbarEl = document.querySelector('[data-area="composer-toolbar"]')
+  const contextPill = document.querySelector('[data-testid="composer-context-pill"]')
   const policyBtn = document.querySelector('[data-hot-control="permission-policy"]')
   const modelBtn = document.querySelector('[data-hot-option-id="model"]')
   const effortBtn = document.querySelector('[data-hot-option-id="effort"]')
   const sandboxBtn = document.querySelector('[data-hot-option-id="sandbox"]')
   const userRow = document.querySelector('[data-message-sender="user"]')
   const userCard = userRow ? userRow.querySelector('[data-message-surface]') : null
+  const userActions = userRow ? userRow.querySelector('[data-deck-message-actions]') : null
   const assistantRow = document.querySelector('[data-message-sender="assistant"]')
   const assistantCard = assistantRow ? assistantRow.querySelector('[data-message-surface]') : null
+  const assistantActions = assistantRow ? assistantRow.querySelector('[data-deck-message-actions]') : null
   const userStyle = userCard ? getComputedStyle(userCard) : null
   const assistantStyle = assistantCard ? getComputedStyle(assistantCard) : null
   const radiusPx = userStyle ? parseFloat(userStyle.borderTopLeftRadius || userStyle.borderRadius || '0') : null
+  const belowSurface = (card, bar) => {
+    if (!card || !bar) return false
+    return bar.getBoundingClientRect().top >= card.getBoundingClientRect().bottom - 2
+  }
   return {
+    chatMainPaddingTop: chatMain ? Math.round(parseFloat(getComputedStyle(chatMain).paddingTop) || 0) : null,
+    floatingComposerPosition: floatingLayer ? getComputedStyle(floatingLayer).position : null,
+    composerSurfaceOpacity: composerEl ? composerEl.getAttribute('data-surface-opacity') : null,
+    composerSurfaceBlur: composerEl ? composerEl.getAttribute('data-surface-blur') : null,
+    toolbarText: toolbarEl ? (toolbarEl.textContent || '').trim() : '',
+    contextPillText: contextPill ? (contextPill.textContent || '').trim() : null,
+    hasToast: Boolean(document.querySelector('[data-toast]')),
     policyValue: policyBtn ? policyBtn.getAttribute('data-permission-policy') : null,
     policyText: policyBtn ? (policyBtn.textContent || '').trim() : null,
     modelValue: modelBtn ? modelBtn.getAttribute('data-hot-option-value') : null,
@@ -121,14 +139,17 @@ const CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION = `(() => {
     hasSandboxPill: !!sandboxBtn,
     user: userCard ? {
       surface: userCard.getAttribute('data-message-surface'),
-      text: (userRow.textContent || '').trim(),
+      text: (userCard.textContent || '').trim(),
       borderRadius: userStyle.borderRadius,
       borderRadiusPx: radiusPx,
       backgroundColor: userStyle.backgroundColor,
+      actionsBelowSurface: belowSurface(userCard, userActions),
     } : null,
     assistant: assistantCard ? {
       surface: assistantCard.getAttribute('data-message-surface'),
-      text: (assistantRow.textContent || '').trim(),
+      text: (assistantCard.textContent || '').trim(),
+      metaText: assistantActions ? (assistantActions.textContent || '').trim() : '',
+      actionsBelowSurface: belowSurface(assistantCard, assistantActions),
       backgroundColor: assistantStyle.backgroundColor,
       backgroundImage: assistantStyle.backgroundImage,
       boxShadow: assistantStyle.boxShadow,
@@ -548,6 +569,15 @@ async function runVerification(options) {
       },
       { timeoutMs: 15_000, intervalMs: 150 },
     )
+    // 先等建会话提示消隐，再验证底栏热切换控件不会产生任何 Toast
+    await waitForCondition(
+      '等待新建会话提示消隐后再执行底栏热切换静默校验',
+      async () => {
+        const hasToast = await evaluate(connection, `Boolean(document.querySelector('[data-toast]'))`)
+        return hasToast === false ? true : null
+      },
+      { timeoutMs: 12_000, intervalMs: 200 },
+    )
 
     await clickSelector(connection, "[data-hot-option-id='effort']")
     await waitForCondition(
@@ -580,7 +610,7 @@ async function runVerification(options) {
       { timeoutMs: 10_000, intervalMs: 100 },
     )
     await clickSelector(connection, "[data-policy-option='auto_approve_reads']")
-    await waitForCondition(
+    const afterPolicyHotSwitch = await waitForCondition(
       '权限策略热切换生效',
       async () => {
         const state = await evaluate(connection, CHAT_HOT_CONTROLS_AND_STYLES_EXPRESSION)
@@ -590,6 +620,7 @@ async function runVerification(options) {
       },
       { timeoutMs: 15_000, intervalMs: 150 },
     )
+    report.checks.composerHotControlsSilentNoToast = afterPolicyHotSwitch.hasToast === false
 
     await fillSelector(connection, "[data-area='chat-composer'] textarea", '你好')
     await clickSelector(connection, "[data-send-mode='send']")
@@ -601,7 +632,8 @@ async function runVerification(options) {
           String(state.user.text).includes('你好') &&
           state?.assistant &&
           String(state.assistant.text).includes('Agent Deck') &&
-          state.assistant.hasStreamingSpinner === false
+          state.assistant.hasStreamingSpinner === false &&
+          state.contextPillText === '上下文 4%'
           ? state
           : null
       },
@@ -620,6 +652,17 @@ async function runVerification(options) {
       chatState.hasSandboxPill === false &&
       chatState.effortValue === 'medium' &&
       chatState.policyValue === 'auto_approve_reads'
+    report.checks.floatingTranslucentComposerLayout =
+      chatState.chatMainPaddingTop === 0 &&
+      chatState.floatingComposerPosition === 'absolute' &&
+      chatState.composerSurfaceOpacity === '86' &&
+      chatState.composerSurfaceBlur === '10'
+    report.checks.composerToolbarSlimWithContextPill =
+      chatState.contextPillText === '上下文 4%' &&
+      !String(chatState.toolbarText || '').includes(MOCK_PLUGIN.name) &&
+      !String(chatState.toolbarText || '').includes('就绪') &&
+      !String(chatState.toolbarText || '').includes('输入') &&
+      !String(chatState.toolbarText || '').includes('输出')
     report.checks.assistantMessageTransparentNoCard =
       chatState.assistant?.surface === 'transparent' &&
       (chatState.assistant?.backgroundColor === 'rgba(0, 0, 0, 0)' ||
@@ -628,9 +671,14 @@ async function runVerification(options) {
       chatState.assistant?.boxShadow === 'none'
     report.checks.userShortBubbleRoundedRectNotPill =
       chatState.user?.surface === 'card' &&
+      chatState.user?.text === '你好' &&
       typeof chatState.user?.borderRadiusPx === 'number' &&
       chatState.user.borderRadiusPx > 0 &&
       chatState.user.borderRadiusPx <= 18
+    report.checks.messageMetadataAndActionsAtBottom =
+      chatState.user?.actionsBelowSurface === true &&
+      chatState.assistant?.actionsBelowSurface === true &&
+      String(chatState.assistant?.metaText || '').includes('输入 18 · 输出 46')
 
     await waitForCondition(
       '等待悬浮 Toast 消隐后再截对话与底栏热切换控件图',
@@ -691,8 +739,35 @@ async function runVerification(options) {
     await captureScreenshot(connection, path.join(session.evidenceDir, 'ui-light-theme.png'))
     report.checks.themePresetSwitch = true
 
-    // 3. 壁纸多预设与窄视口取景弹窗校验
+    // 3. 壁纸多预设、悬浮表面 6 滑块（未开壁纸时顶栏/输入栏仍可调）与窄视口取景弹窗校验
     await clickSelector(connection, "button[data-settings-nav='wallpaper']")
+    const surfaceControlsBeforeWp = await evaluate(
+      connection,
+      `(() => {
+        const panel = document.querySelector('[data-testid="surface-tuning-panel"]')
+        if (!panel) return null
+        const keys = ['veilOpacity', 'veilBlur', 'topbarOpacity', 'topbarBlur', 'composerOpacity', 'composerBlur']
+        const controls = {}
+        for (const key of keys) {
+          const slider = panel.querySelector('[data-surface-control="' + key + '"] [role="slider"]')
+          controls[key] = slider ? { present: true, disabled: slider.getAttribute('aria-disabled') === 'true' } : { present: false, disabled: true }
+        }
+        return controls
+      })()`,
+    )
+    report.details.surfaceControlsBeforeWallpaper = surfaceControlsBeforeWp
+    report.checks.surfaceSlidersExposedAndComposerEditableWithoutWallpaper =
+      Boolean(surfaceControlsBeforeWp) &&
+      surfaceControlsBeforeWp.veilOpacity?.present === true &&
+      surfaceControlsBeforeWp.veilOpacity?.disabled === true &&
+      surfaceControlsBeforeWp.topbarOpacity?.present === true &&
+      surfaceControlsBeforeWp.topbarOpacity?.disabled === false &&
+      surfaceControlsBeforeWp.topbarBlur?.present === true &&
+      surfaceControlsBeforeWp.topbarBlur?.disabled === false &&
+      surfaceControlsBeforeWp.composerOpacity?.present === true &&
+      surfaceControlsBeforeWp.composerOpacity?.disabled === false &&
+      surfaceControlsBeforeWp.composerBlur?.present === true &&
+      surfaceControlsBeforeWp.composerBlur?.disabled === false
     await clickSelector(connection, "[data-wallpaper-preset='builtin-aurora-ribbon']")
     const wpEnabled = await waitForCondition(
       '切换并启用多预设壁纸生效',

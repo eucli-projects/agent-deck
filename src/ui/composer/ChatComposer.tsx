@@ -276,7 +276,7 @@ const COMPOSER_DEFAULTS = {
   minRows: 2,
   maxRows: 8,
   radius: 20,
-  surfaceOpacity: 96,
+  surfaceOpacity: 86,
   surfaceBlur: 10,
   canAttachImages: true,
   attachments: [] as readonly ComposerImageAttachment[],
@@ -322,9 +322,12 @@ export function ChatComposer(props: ChatComposerProps) {
   return (
     <Box
       data-area="chat-composer"
+      data-surface-opacity={String(opts.surfaceOpacity)}
+      data-surface-blur={String(opts.surfaceBlur)}
       sx={{
         p: 1.5,
         borderRadius: `${opts.radius}px`,
+        border: `1px solid ${colorMixVar('--deck-border', 75)}`,
         bgcolor: colorMixVar('--deck-surface', opts.surfaceOpacity),
         boxShadow: 'var(--deck-shadow-strong)',
         backdropFilter: backdrop,
@@ -357,6 +360,7 @@ export function ChatComposer(props: ChatComposerProps) {
           minRows={opts.minRows}
           maxRows={opts.maxRows}
           radius={Math.max(12, opts.radius - 4)}
+          embedded
           disabled={opts.disabled}
           inputRef={opts.inputRef}
           onSubmit={triggerSend}

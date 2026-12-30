@@ -12,6 +12,7 @@ export type CustomScrollAreaProps = {
   showThumbs?: boolean
   stickToBottom?: boolean
   backToBottom?: boolean
+  backToBottomOffsetPx?: number
   scrollEnabled?: boolean
   hostSx?: SxProps<Theme>
   scrollSx?: SxProps<Theme>
@@ -67,6 +68,7 @@ export const CustomScrollArea = React.forwardRef<HTMLDivElement, CustomScrollAre
       showThumbs = true,
       stickToBottom = false,
       backToBottom,
+      backToBottomOffsetPx = 12,
       scrollEnabled = true,
       hostSx,
       scrollSx,
@@ -119,9 +121,9 @@ export const CustomScrollArea = React.forwardRef<HTMLDivElement, CustomScrollAre
             onClick={scrollToBottom}
             sx={{
               position: 'absolute',
-              right: 12,
-              bottom: 12,
-              zIndex: 4,
+              right: 14,
+              bottom: `${Math.max(12, backToBottomOffsetPx)}px`,
+              zIndex: 13,
               width: 32,
               height: 32,
               bgcolor: 'var(--deck-accent)',

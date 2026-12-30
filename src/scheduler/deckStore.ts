@@ -726,7 +726,6 @@ export class DeckStore {
       })
       this.closeStream(sessionId)
       this.attachSessionStream(sessionId, this.state.sessionsById[sessionId]?.lastSeq ?? 0)
-      this.notify('已恢复历史会话', 'success')
     } catch (error) {
       this.notify(storeErrorText(error, '恢复会话失败'), 'error')
     }
@@ -753,7 +752,6 @@ export class DeckStore {
             : prev.sessionsById,
         }
       })
-      this.notify('已更新会话运行配置', 'success')
       return true
     } catch (error) {
       if (this.disposed) return false

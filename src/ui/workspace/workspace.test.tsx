@@ -159,6 +159,17 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     expect(host!.querySelector('[data-workspace-view="chat"]')?.getAttribute('aria-hidden')).toBeNull()
     expect(host!.querySelector('[data-workspace-view="settings"]')?.getAttribute('aria-hidden')).toBe('true')
 
+    // 输入栏采用悬浮定位，主视口不以 paddingTop 截断滚动区，且默认具备半透明磨砂属性
+    const chatMain = host!.querySelector('[data-area="chat-main"]') as HTMLElement
+    expect(chatMain).toBeTruthy()
+    expect(['0px', '0', '']).toContain(getComputedStyle(chatMain).paddingTop)
+    const floatingLayer = host!.querySelector('[data-area="floating-composer-layer"]') as HTMLElement
+    expect(floatingLayer).toBeTruthy()
+    expect(getComputedStyle(floatingLayer).position).toBe('absolute')
+    const composerEl = host!.querySelector('[data-area="chat-composer"]') as HTMLElement
+    expect(composerEl.getAttribute('data-surface-opacity')).toBe('86')
+    expect(composerEl.getAttribute('data-surface-blur')).toBe('10')
+
     // 输入栏发送按钮触发
     const sendBtn = host!.querySelector('[data-send-mode="send"]') as HTMLButtonElement
     act(() => {

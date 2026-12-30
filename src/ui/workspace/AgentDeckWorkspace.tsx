@@ -12,6 +12,35 @@ import { createDeckRenderGlobalStyles } from '../theme/deckRenderStyles'
 import { DeckTopBar, type DeckTopBarPage, type DeckTopBarProps } from './DeckTopBar'
 
 const DEFAULT_SIDEBAR_WIDTH = 272
+const FLOATING_COMPOSER_BOTTOM_GAP = 16
+const FLOATING_COMPOSER_FALLBACK_HEIGHT = 160
+const FLOATING_COMPOSER_LIST_CLEARANCE = 32
+const FLOATING_COMPOSER_BACK_TO_BOTTOM_CLEARANCE = 28
+
+function useMeasuredElementHeight(active: boolean) {
+  const nodeRef = React.useRef<HTMLDivElement | null>(null)
+  const [height, setHeight] = React.useState(0)
+
+  React.useLayoutEffect(() => {
+    if (!active) {
+      setHeight(0)
+      return
+    }
+    const el = nodeRef.current
+    if (!el) return
+    const sync = () => {
+      const next = Math.round(el.getBoundingClientRect().height)
+      if (next > 0) setHeight((prev) => (prev === next ? prev : next))
+    }
+    sync()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [active])
+
+  return { nodeRef, height }
+}
 
 export type AgentDeckWorkspaceProps<TSettingsTab extends string = string> = {
   page: DeckTopBarPage
@@ -66,6 +95,36 @@ function WorkspaceChatPane(props: {
     composer,
   } = props
 
+  const hasComposer = Boolean(composer)
+  const { nodeRef: composerHostRef, height: measuredComposerHeight } = useMeasuredElementHeight(hasComposer)
+  const effectiveComposerHeight = hasComposer
+    ? measuredComposerHeight > 0
+      ? measuredComposerHeight
+      : FLOATING_COMPOSER_FALLBACK_HEIGHT
+    : 0
+  const listTopPaddingPx = chatList.topPaddingPx ?? topbarHeight + 16
+  const listBottomPaddingPx =
+    chatList.bottomPaddingPx ??
+    (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_LIST_CLEARANCE : 24)
+  const backToBottomOffsetPx =
+    chatList.backToBottomOffsetPx ??
+    (hasComposer ? effectiveComposerHeight + FLOATING_COMPOSER_BACK_TO_BOTTOM_CLEARANCE : 12)
+
+  React.useLayoutEffect(() => {
+    if (typeof document === 'undefined') return
+    if (hidden || !hasComposer) {
+      document.documentElement.style.removeProperty('--deck-toast-bottom')
+      return
+    }
+    document.documentElement.style.setProperty(
+      '--deck-toast-bottom',
+      `${effectiveComposerHeight + FLOATING_COMPOSER_LIST_CLEARANCE}px`,
+    )
+    return () => {
+      document.documentElement.style.removeProperty('--deck-toast-bottom')
+    }
+  }, [hidden, hasComposer, effectiveComposerHeight])
+
   return (
     <Box
       data-workspace-view="chat"
@@ -101,28 +160,45 @@ function WorkspaceChatPane(props: {
         component="main"
         data-area="chat-main"
         sx={{
+          position: 'relative',
           flex: 1,
           minWidth: 0,
           minHeight: 0,
           display: 'flex',
           flexDirection: 'column',
-          pt: `${topbarHeight}px`,
+          overflow: 'hidden',
         }}
       >
-        <ChatMessageList {...chatList} />
+        <ChatMessageList
+          {...chatList}
+          topPaddingPx={listTopPaddingPx}
+          bottomPaddingPx={listBottomPaddingPx}
+          backToBottomOffsetPx={backToBottomOffsetPx}
+        />
         {composer ? (
           <Box
+            data-area="floating-composer-layer"
             sx={{
-              flexShrink: 0,
-              width: '100%',
-              maxWidth: 960,
-              mx: 'auto',
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: `${FLOATING_COMPOSER_BOTTOM_GAP}px`,
+              zIndex: 12,
+              pointerEvents: 'none',
               px: { xs: 1.5, sm: 2.5 },
-              pb: 2,
-              pt: 0.75,
             }}
           >
-            <ChatComposer {...composer} />
+            <Box
+              ref={composerHostRef}
+              sx={{
+                width: '100%',
+                maxWidth: 960,
+                mx: 'auto',
+                pointerEvents: 'auto',
+              }}
+            >
+              <ChatComposer {...composer} />
+            </Box>
           </Box>
         ) : null}
       </Box>

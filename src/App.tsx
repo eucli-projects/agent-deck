@@ -199,8 +199,10 @@ function buildComposerProps(args: {
   store: DeckStore
   activeSession: SessionTimelineState | null
   activePlugin: PluginSummary | null
+  surfaceOpacity: number
+  surfaceBlur: number
 }): ChatComposerProps | null {
-  const { snap, store, activeSession, activePlugin } = args
+  const { snap, store, activeSession, activePlugin, surfaceOpacity, surfaceBlur } = args
   if (!activeSession) return null
   const sid = activeSession.sessionId
   const running = isSessionRunning(activeSession.snapshot.state)
@@ -214,6 +216,8 @@ function buildComposerProps(args: {
     canInterject: activePlugin?.capabilities.steering ?? true,
     disabled: terminal || snap.health.status !== 'connected',
     sending: snap.sendingSessionIds.has(sid),
+    surfaceOpacity,
+    surfaceBlur,
     canAttachImages: activePlugin?.capabilities.multimodalImage ?? true,
     attachments: snap.attachmentsBySessionId[sid] ?? [],
     onAddFiles: (files) => void store.addComposerFiles(sid, files),
@@ -494,16 +498,16 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const activeOverrides = collectActiveOverrides(launchInfo, status)
   const overrideBadge = buildTopbarOverrideBadge(activeOverrides)
   const canPickDataDir = canPickDataDirInRuntime(tauriRuntime, status)
-  const topbarOpacity = activeWallpaper ? wallpaperSettings.surface.topbarOpacity : 100
-  const topbarBlur = activeWallpaper ? wallpaperSettings.surface.topbarBlur : 0
+  const topbarOpacity = wallpaperSettings.surface.topbarOpacity
+  const topbarBlur = wallpaperSettings.surface.topbarBlur
+  const composerOpacity = wallpaperSettings.surface.composerOpacity
+  const composerBlur = wallpaperSettings.surface.composerBlur
   const topBarMeta = resolveTopBarMeta({ page, activeSession, activePlugin })
 
-  const appStyle = activeWallpaper
-    ? ({
-        '--deck-topbar-live-opacity': `${topbarOpacity}%`,
-        '--deck-topbar-live-blur': `${topbarBlur}px`,
-      } as React.CSSProperties)
-    : undefined
+  const appStyle = {
+    '--deck-topbar-live-opacity': `${topbarOpacity}%`,
+    '--deck-topbar-live-blur': `${topbarBlur}px`,
+  } as React.CSSProperties
 
   const settingsPanels = buildSettingsPanels({
     props,
@@ -513,7 +517,14 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     canPickDataDir,
     triggerZipImport,
   })
-  const composerProps = buildComposerProps({ snap, store, activeSession, activePlugin })
+  const composerProps = buildComposerProps({
+    snap,
+    store,
+    activeSession,
+    activePlugin,
+    surfaceOpacity: composerOpacity,
+    surfaceBlur: composerBlur,
+  })
   const confirmDialogProps = buildDeleteSessionConfirm(
     deleteSessionTarget,
     () => setDeleteSessionTarget(null),

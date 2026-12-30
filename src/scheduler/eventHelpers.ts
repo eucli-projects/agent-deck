@@ -117,6 +117,14 @@ export function mergeUsage(base: Usage, next?: Usage): Usage {
   }
 }
 
+export function formatContextUsageLabel(usage: Usage): string {
+  if (typeof usage.context_used === 'number' && typeof usage.context_size === 'number' && usage.context_size > 0) {
+    const pct = Math.min(100, Math.round((usage.context_used / usage.context_size) * 100))
+    return `上下文 ${pct}%`
+  }
+  return ''
+}
+
 export function formatUsageSummary(usage: Usage, stopReason?: StopReason): string {
   const parts: string[] = []
   if (typeof usage.input_tokens === 'number' || typeof usage.output_tokens === 'number') {
