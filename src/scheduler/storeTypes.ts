@@ -1,5 +1,6 @@
 // DeckStore 状态快照类型、默认工厂与纯工具函数。
 
+import packageJson from '../../package.json'
 import type { ComposerImageAttachment, ComposerInterjectionItem } from '../ui/composer/types'
 import type { ImageViewerItem } from '../ui/dialogs/ImageDialog'
 import type { MermaidViewerItem } from '../ui/dialogs/MermaidDialog'
@@ -80,6 +81,8 @@ export type DeckStoreOptions = {
   notify?: (message: string, kind?: DeckStoreNotifyKind) => void
 }
 
+export const DEFAULT_CLIENT_VERSION = packageJson.version
+
 export function storeErrorText(error: unknown, fallback: string): string {
   if (error instanceof SchedulerApiError) return error.message
   return String((error as { message?: string })?.message || error || fallback)
@@ -100,7 +103,7 @@ export function defaultNewSessionDialog(): NewSessionDialogState {
 }
 
 export function createInitialDeckSnapshot(options: DeckStoreOptions): DeckStoreSnapshot {
-  const clientVersion = options.clientVersion ?? '0.1.0'
+  const clientVersion = options.clientVersion ?? DEFAULT_CLIENT_VERSION
   const connection = normalizePersistedScheduler({
     url: options.initialConnection?.url ?? DEFAULT_SCHEDULER_URL,
     apiKey: options.initialConnection?.apiKey ?? '',
@@ -154,6 +157,32 @@ export function buildDefaultOptionsMap(descriptors: readonly OptionDescriptor[])
     }
   }
   return out
+}
+
+export function reconcileNewSessionDialog(
+  dialog: NewSessionDialogState,
+  plugins: readonly PluginSummary[],
+): { dialog: NewSessionDialogState; shouldProbePluginId: string } {
+  if (!dialog.open) return { dialog, shouldProbePluginId: '' }
+  const readyEnabled = plugins.filter((p) => p.enabled && p.health.status === 'ready')
+  const current = plugins.find((p) => p.id === dialog.pluginId)
+  if (current && current.enabled && current.health.status === 'ready') {
+    return { dialog, shouldProbePluginId: '' }
+  }
+  const nextPlugin = readyEnabled[0] ?? (!dialog.pluginId ? plugins[0] : undefined)
+  if (!nextPlugin || nextPlugin.id === dialog.pluginId) {
+    return { dialog, shouldProbePluginId: '' }
+  }
+  return {
+    dialog: {
+      ...dialog,
+      pluginId: nextPlugin.id,
+      probedOptions: nextPlugin.options,
+      options: buildDefaultOptionsMap(nextPlugin.options),
+      error: '',
+    },
+    shouldProbePluginId: nextPlugin.capabilities.configOptions ? nextPlugin.id : '',
+  }
 }
 
 export function findPermissionOptionKind(

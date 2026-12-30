@@ -100,7 +100,7 @@ export function createDeckMuiThemeFromTokens(mode: ColorThemeMode, tokens: Theme
       MuiDialogTitle: {
         styleOverrides: {
           root: {
-            padding: '20px 24px 12px',
+            padding: '18px 24px 14px',
             fontWeight: 900,
           },
         },
@@ -108,8 +108,16 @@ export function createDeckMuiThemeFromTokens(mode: ColorThemeMode, tokens: Theme
       MuiDialogContent: {
         styleOverrides: {
           root: {
+            padding: '20px 24px',
             backgroundColor: 'var(--deck-surface-muted)',
+            // MUI v7 默认 .MuiDialogTitle-root + & 规则会将顶距归零，
+            // 与异色顶栏 + overflow-y: auto + 收缩态上探 9px 的浮动 InputLabel 冲突；
+            // 在主题层统一保留 20px 顶距，彻底避免任意弹窗首行表单标签被裁切。
+            '.MuiDialogTitle-root + &': {
+              paddingTop: 20,
+            },
             '&.MuiDialogContent-dividers': {
+              padding: '20px 24px',
               borderTop: 0,
               borderBottom: 0,
             },

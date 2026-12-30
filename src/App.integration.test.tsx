@@ -797,4 +797,128 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
       expect(url).not.toContain('token=')
     }
   }, 20_000)
+
+  it('切到插件页自动拉取最新插件，新建会话等待插件同步时不误报无可用插件并在返回后直接可选', async () => {
+    let pluginFetchCount = 0
+    let releaseSecondFetch: (() => void) | null = null
+    const readyPlugin: PluginSummary = {
+      id: 'antigravity',
+      name: 'Antigravity Native ACP Plugin',
+      description: 'AGY 插件',
+      version: '0.1.0',
+      enabled: true,
+      running: false,
+      health: { status: 'ready' },
+      capabilities: {
+        resume: true,
+        multimodalImage: true,
+        steering: false,
+        elicitation: false,
+        configOptions: true,
+        commands: true,
+        plan: true,
+        usage: true,
+      },
+      options: [],
+      user_config: {},
+    }
+
+    const fetchImpl: typeof fetch = vi.fn(async (input) => {
+      const parsed = new URL(String(input))
+      if (parsed.pathname === '/health') {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.3.1',
+          active_sessions: 0,
+          installed_plugins: 1,
+        })
+      }
+      if (parsed.pathname === '/v1/sessions') return jsonRes({ sessions: [] })
+      if (parsed.pathname === '/v1/plugins') {
+        pluginFetchCount += 1
+        if (pluginFetchCount === 1) return jsonRes({ plugins: [] })
+        if (pluginFetchCount === 2) {
+          await new Promise<void>((resolve) => {
+            releaseSecondFetch = resolve
+          })
+        }
+        return jsonRes({ plugins: [readyPlugin] })
+      }
+      if (parsed.pathname === '/v1/plugins/antigravity') {
+        return jsonRes({ plugin: readyPlugin, options: [] })
+      }
+      return jsonRes({ error: { code: 'not_found', message: parsed.pathname } }, 404)
+    })
+
+    store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl,
+    })
+    await store.connectAndSync({ silent: true })
+
+    act(() => {
+      root!.render(
+        <ToastProvider>
+          <AgentDeckApp
+            store={store!}
+            launchInfo={{ launched: false, standalone: true, mode: 'standalone', overrides: [] }}
+            initialCommand={null}
+            runtimeCommand={null}
+            status={null}
+            sidecarHealth={{ ok: true, dataVersion: 1 }}
+            sidecarClient={null}
+            phase="ready"
+            busy={false}
+            connectionError={null}
+            tauriRuntime={false}
+            themeSettings={defaultColorThemeSettings()}
+            themeDraft={null}
+            wallpaperSettings={defaultWallpaperSettings()}
+            onThemeDraftChange={vi.fn()}
+            onCommitThemeSettings={vi.fn()}
+            onPreviewWallpaperSettings={vi.fn()}
+            onCommitWallpaperSettings={vi.fn()}
+            onPickDataDir={vi.fn()}
+            onRestartBackend={vi.fn()}
+            onDismissConnectionError={vi.fn()}
+          />
+        </ToastProvider>,
+      )
+    })
+
+    // 打开新建会话 -> 触发后台拉取插件，加载中期间不得误报“当前没有可用的已启用 Agent 插件”
+    act(() => {
+      findButtonByText(host!, '新建会话').click()
+    })
+    await flushMicrotasks(2)
+    const dialogDuringLoad = document.body.querySelector('[data-testid="new-session-dialog"]') as HTMLElement
+    expect(dialogDuringLoad.textContent).toContain('正在同步已安装插件')
+    expect(dialogDuringLoad.textContent).not.toContain('当前没有可用的已启用 Agent 插件')
+
+    // 放行插件响应 -> 立即自动预选 antigravity 且允许创建会话
+    expect(releaseSecondFetch).toBeTruthy()
+    act(() => {
+      releaseSecondFetch?.()
+    })
+    await flushMicrotasks()
+    expect(store.getSnapshot().newSessionDialog.pluginId).toBe('antigravity')
+    const createBtn = findButtonByText(dialogDuringLoad, '创建会话')
+    expect(createBtn.disabled).toBe(false)
+
+    // 关闭弹窗，切换到设置 -> 插件页，确认自动触发一次刷新而无需手点刷新按钮
+    act(() => {
+      findButtonByText(dialogDuringLoad, '取消').click()
+    })
+    await flushMicrotasks()
+    const countBeforeTab = pluginFetchCount
+    act(() => {
+      ;(host!.querySelector('button[aria-label="打开设置"]') as HTMLButtonElement).click()
+    })
+    act(() => {
+      ;(host!.querySelector('[data-settings-nav="plugins"]') as HTMLButtonElement).click()
+    })
+    await flushMicrotasks()
+    expect(pluginFetchCount).toBeGreaterThan(countBeforeTab)
+  })
 })

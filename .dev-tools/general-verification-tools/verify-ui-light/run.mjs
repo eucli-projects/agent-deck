@@ -46,6 +46,55 @@ const SCREENSHOT_NAME = 'ui-light-verified.png'
 const REPORT_NAME = 'verify-ui-light.report.json'
 const MOCK_SCHEDULER_KEY = 'deck-ui-light-smoke-key-01'
 const DEV_ENDPOINT_PROBE_TIMEOUT_MS = 5_000
+const MOCK_PLUGIN = {
+  id: 'antigravity',
+  name: 'Antigravity Native ACP Plugin',
+  description: 'Mock Antigravity plugin for UI verification',
+  version: '0.1.0',
+  enabled: true,
+  running: false,
+  health: { status: 'ready' },
+  capabilities: {
+    resume: true,
+    multimodalImage: true,
+    steering: false,
+    elicitation: false,
+    configOptions: true,
+    commands: true,
+    plan: true,
+    usage: true,
+  },
+  options: [
+    {
+      id: 'model',
+      name: 'Model',
+      category: 'model',
+      option_type: 'select',
+      choices: [{ value: 'gemini-pro', label: 'Gemini Pro' }],
+      default_value: 'gemini-pro',
+    },
+    {
+      id: 'effort',
+      name: 'Effort',
+      category: 'effort',
+      option_type: 'select',
+      choices: [
+        { value: 'medium', label: 'Medium' },
+        { value: 'high', label: 'High' },
+      ],
+      default_value: 'high',
+    },
+    {
+      id: 'sandbox',
+      name: 'Sandbox',
+      description: 'Run with sandbox restrictions',
+      category: 'other',
+      option_type: 'boolean',
+      default_value: false,
+    },
+  ],
+  user_config: {},
+}
 
 const HELP_TEXT = `轻量快检档界面自动化验收（verify-ui-light）
 
@@ -123,7 +172,7 @@ function startMockSchedulerServer(port, expectedKey) {
           service: 'eucli-agent-scheduler',
           version: '0.2.1-ui-light',
           active_sessions: 0,
-          installed_plugins: 0,
+          installed_plugins: 1,
         })
         return
       }
@@ -135,7 +184,11 @@ function startMockSchedulerServer(port, expectedKey) {
       }
       if (pathname === '/v1/plugins') {
         stats.pluginsCalls += 1
-        sendJson(200, { plugins: [] })
+        sendJson(200, { plugins: [MOCK_PLUGIN] })
+        return
+      }
+      if (pathname === `/v1/plugins/${MOCK_PLUGIN.id}`) {
+        sendJson(200, { plugin: MOCK_PLUGIN, options: MOCK_PLUGIN.options })
         return
       }
       if (pathname === '/v1/sessions') {
@@ -216,6 +269,30 @@ const LAYOUT_AND_TOAST_EXPRESSION = `(() => {
       text: (toast.textContent || '').trim(),
       viewportPosition: viewport ? getComputedStyle(viewport).position : null,
     } : null,
+  }
+})()`
+
+const NEW_SESSION_DIALOG_GEOMETRY_EXPRESSION = `(() => {
+  const dialog = document.querySelector('[data-testid="new-session-dialog"]')
+  if (!dialog) return { visible: false }
+  const content = dialog.querySelector('.MuiDialogContent-root')
+  const pluginLabel = dialog.querySelector('#new-session-plugin-label')
+  const labels = Array.from(dialog.querySelectorAll('.MuiInputLabel-root'))
+  const createBtn = Array.from(dialog.querySelectorAll('button')).find((b) => (b.textContent || '').trim() === '创建会话')
+  const contentRect = content ? content.getBoundingClientRect() : null
+  const pluginLabelRect = pluginLabel ? pluginLabel.getBoundingClientRect() : null
+  const minTopGap =
+    contentRect && labels.length > 0
+      ? Math.min(...labels.map((el) => Math.round(el.getBoundingClientRect().top - contentRect.top)))
+      : null
+  const contentPaddingTop = content ? Math.round(parseFloat(getComputedStyle(content).paddingTop) || 0) : 0
+  return {
+    visible: true,
+    contentPaddingTop,
+    pluginLabelTopGap: contentRect && pluginLabelRect ? Math.round(pluginLabelRect.top - contentRect.top) : null,
+    minTopGap,
+    dialogText: (dialog.textContent || '').trim(),
+    createDisabled: createBtn ? createBtn.disabled : true,
   }
 })()`
 
@@ -495,6 +572,50 @@ async function runVerification(options) {
       { timeoutMs: 12_000, intervalMs: 200 },
     )
     report.checks.toastAutoDismiss = true
+
+    // 1.5 不访问插件页直接打开「新建会话」：校验已安装插件立即可选且首行浮动输入标签零裁切
+    await clickSelector(connection, "button[aria-label='返回对话']")
+    await clickSelector(connection, "button:has-text('新建会话')")
+    const newSessionGeom = await waitForCondition(
+      '新建会话弹窗已预选插件且首行浮动标签完整呈现',
+      async () => {
+        const state = await evaluate(connection, NEW_SESSION_DIALOG_GEOMETRY_EXPRESSION)
+        return state?.visible === true &&
+          state?.createDisabled === false &&
+          String(state?.dialogText ?? '').includes(MOCK_PLUGIN.name)
+          ? state
+          : null
+      },
+      { timeoutMs: 15_000, intervalMs: 150 },
+    )
+    report.details.newSessionDialog = newSessionGeom
+    report.checks.newSessionPluginReadyWithoutManualRefresh =
+      newSessionGeom.createDisabled === false &&
+      String(newSessionGeom.dialogText).includes(MOCK_PLUGIN.name) &&
+      !String(newSessionGeom.dialogText).includes('当前没有可用的已启用 Agent 插件')
+    report.checks.newSessionDialogTopLabelNotClipped =
+      newSessionGeom.contentPaddingTop >= 16 &&
+      typeof newSessionGeom.pluginLabelTopGap === 'number' &&
+      newSessionGeom.pluginLabelTopGap >= 4 &&
+      typeof newSessionGeom.minTopGap === 'number' &&
+      newSessionGeom.minTopGap >= 4
+    const dialogShotPath = path.join(session.evidenceDir, 'ui-light-new-session-dialog.png')
+    await captureScreenshot(connection, dialogShotPath)
+    const mirrorShotDir = String(process.env.AGENT_DECK_UI_LIGHT_MIRROR_SCREENSHOT_DIR || '').trim()
+    if (mirrorShotDir) {
+      fs.mkdirSync(mirrorShotDir, { recursive: true })
+      fs.copyFileSync(dialogShotPath, path.join(mirrorShotDir, 'ui-light-new-session-dialog.png'))
+    }
+    await clickSelector(connection, "[data-testid='new-session-dialog'] button:has-text('取消')")
+    await waitForCondition(
+      '新建会话弹窗关闭',
+      async () => {
+        const state = await evaluate(connection, NEW_SESSION_DIALOG_GEOMETRY_EXPRESSION)
+        return state?.visible === false ? true : null
+      },
+      { timeoutMs: 10_000, intervalMs: 120 },
+    )
+    await clickSelector(connection, "button[aria-label='打开设置']")
 
     // 2. 颜色主题预设切换 + 色板等高 + 自绘滑块交互与轨道校验
     await clickSelector(connection, "button[data-settings-nav='theme']")

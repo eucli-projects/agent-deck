@@ -171,6 +171,16 @@ function sanitizeSettingsNavOrder(order: readonly string[]): DeckSettingsTab[] {
   return order.filter((item): item is DeckSettingsTab => valid.has(item as DeckSettingsTab))
 }
 
+function syncPluginsForTab(
+  store: DeckStore,
+  tab: DeckSettingsTab,
+  status: DeckStoreSnapshot['health']['status'],
+): void {
+  if (tab === 'plugins' && status === 'connected') {
+    void store.refreshPlugins({ silent: true })
+  }
+}
+
 function resolveTopBarMeta(args: {
   page: DeckTopBarPage
   activeSession: SessionTimelineState | null
@@ -395,10 +405,21 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     [handleCopyText, store, toast],
   )
 
-  const openSettingsAt = React.useCallback((tab: DeckSettingsTab) => {
-    setSettingsTab(tab)
-    setPage('settings')
-  }, [])
+  const selectSettingsTab = React.useCallback(
+    (tab: DeckSettingsTab) => {
+      setSettingsTab(tab)
+      syncPluginsForTab(store, tab, snap.health.status)
+    },
+    [snap.health.status, store],
+  )
+
+  const openSettingsAt = React.useCallback(
+    (tab: DeckSettingsTab) => {
+      selectSettingsTab(tab)
+      setPage('settings')
+    },
+    [selectSettingsTab],
+  )
 
   const triggerZipImport = React.useCallback(() => {
     zipInputRef.current?.click()
@@ -520,7 +541,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
               connectionStatus: snap.health.status,
               onToggleSidebar: store.toggleSidebar,
               onClickConnection: () => openSettingsAt('connection'),
-              onOpenSettings: () => setPage('settings'),
+              onOpenSettings: () => openSettingsAt(settingsTab),
               onCloseSettings: () => setPage('chat'),
               onPointerDown: handleTopbarPointerDown,
               extraActions: overrideBadge ? (
@@ -595,7 +616,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
               value: settingsTab,
               items: SETTINGS_NAV_ITEMS,
               panels: settingsPanels,
-              onChange: setSettingsTab,
+              onChange: selectSettingsTab,
               navOrder: sanitizeSettingsNavOrder(snap.desks.settingsNavOrder),
               onNavOrderChange: store.setSettingsNavOrder,
             }}
@@ -643,6 +664,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
                 <NewSessionDialog
                   state={snap.newSessionDialog}
                   plugins={snap.plugins}
+                  pluginsLoading={snap.pluginsLoading}
                   onClose={() => store.closeNewSessionDialog()}
                   onChangeDraft={(patch) => store.updateNewSessionDraft(patch)}
                   onProbeOptions={(pid, cwd) => store.probeNewSessionOptions(pid, cwd)}

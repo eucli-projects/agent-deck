@@ -241,7 +241,7 @@ function ConnectionParamsSection(props: {
 
   return (
     <SettingsSection tone="muted">
-      <Stack spacing={1.25}>
+      <Stack spacing={2}>
         <Typography sx={{ fontWeight: 900 }}>连接参数</Typography>
         <TextField
           size="small"
