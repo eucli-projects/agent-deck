@@ -19,6 +19,7 @@ import type {
 import { deriveSessionNoticeDot, isSessionRunning, type SessionTimelineState } from './eventReducer'
 import {
   DEFAULT_SCHEDULER_URL,
+  type DeskSpaceCollection,
   type EnrichedStorePlugin,
   type InstallStateSnapshot,
   type PersistedDesksState,
@@ -27,6 +28,8 @@ import {
   type PromptInputBlock,
   type SchedulerConnectionConfig,
   type SessionState,
+  type WorkflowDefinition,
+  type WorkflowRunRecord,
 } from './types'
 
 export const DEFAULT_SIDEBAR_WIDTH = 272
@@ -243,18 +246,15 @@ function normalizeDeskSpace(raw: unknown): DeckDeskSpace | null {
   }
 }
 
-export function defaultPersistedDesksState(): PersistedDesksState {
+export function defaultDeskSpaceCollection(): DeskSpaceCollection {
   return {
     activeDeskId: DEFAULT_DESK_ID,
     spaces: defaultDeskSpaces(),
-    sidebarOpen: true,
-    sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
-    settingsNavOrder: [],
   }
 }
 
-export function normalizePersistedDesks(raw: unknown): PersistedDesksState {
-  const fallback = defaultPersistedDesksState()
+export function normalizeDeskSpaceCollection(raw: unknown): DeskSpaceCollection {
+  const fallback = defaultDeskSpaceCollection()
   if (!raw || typeof raw !== 'object') return fallback
   const obj = raw as Record<string, unknown>
   const spacesObj = obj.spaces && typeof obj.spaces === 'object' ? (obj.spaces as Record<string, unknown>) : null
@@ -271,6 +271,27 @@ export function normalizePersistedDesks(raw: unknown): PersistedDesksState {
   const finalDesks = desks.length > 0 ? desks : fallback.spaces.desks
   const requestedActive = typeof obj.activeDeskId === 'string' ? obj.activeDeskId.trim() : ''
   const activeDeskId = finalDesks.some((d) => d.id === requestedActive) ? requestedActive : finalDesks[0].id
+  return { activeDeskId, spaces: { desks: finalDesks } }
+}
+
+export function defaultPersistedDesksState(): PersistedDesksState {
+  const base = defaultDeskSpaceCollection()
+  return {
+    activeDeskId: base.activeDeskId,
+    spaces: base.spaces,
+    workflowSpaces: defaultDeskSpaceCollection(),
+    sidebarOpen: true,
+    sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+    settingsNavOrder: [],
+  }
+}
+
+export function normalizePersistedDesks(raw: unknown): PersistedDesksState {
+  const fallback = defaultPersistedDesksState()
+  if (!raw || typeof raw !== 'object') return fallback
+  const obj = raw as Record<string, unknown>
+  const sessionCollection = normalizeDeskSpaceCollection(obj)
+  const workflowSpaces = normalizeDeskSpaceCollection(obj.workflowSpaces)
   const widthNum = Number(obj.sidebarWidth)
   const sidebarWidth = Number.isFinite(widthNum)
     ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(widthNum)))
@@ -280,39 +301,102 @@ export function normalizePersistedDesks(raw: unknown): PersistedDesksState {
     : []
 
   return {
-    activeDeskId,
-    spaces: { desks: finalDesks },
+    activeDeskId: sessionCollection.activeDeskId,
+    spaces: sessionCollection.spaces,
+    workflowSpaces,
     sidebarOpen: obj.sidebarOpen !== false,
     sidebarWidth,
     settingsNavOrder,
   }
 }
 
-export function reconcileDesksWithSessions(
-  desksState: PersistedDesksState,
-  sessionIds: readonly string[],
-): PersistedDesksState {
+export function reconcileSpaceCollectionWithIds(
+  collection: DeskSpaceCollection,
+  itemIds: readonly string[],
+): DeskSpaceCollection {
   const known = new Set<string>()
-  for (const desk of desksState.spaces.desks) {
-    for (const sid of deskAllSessionIds(desk)) known.add(sid)
+  for (const desk of collection.spaces.desks) {
+    for (const id of deskAllSessionIds(desk)) known.add(id)
   }
-  const missing = sessionIds.filter((sid) => sid && !known.has(sid))
-  if (missing.length === 0) return desksState
+  const missing = itemIds.filter((id) => id && !known.has(id))
+  if (missing.length === 0) return collection
 
-  const targetId = desksState.spaces.desks.some((d) => d.id === desksState.activeDeskId)
-    ? desksState.activeDeskId
-    : desksState.spaces.desks[0].id
+  const targetId = collection.spaces.desks.some((d) => d.id === collection.activeDeskId)
+    ? collection.activeDeskId
+    : collection.spaces.desks[0].id
 
-  const desks = desksState.spaces.desks.map((desk) => {
+  const desks = collection.spaces.desks.map((desk) => {
     if (desk.id !== targetId) return desk
     let updated = desk
-    for (const sid of missing) {
-      const nextBoard = addDeskSession(updated, sid)
+    for (const id of missing) {
+      const nextBoard = addDeskSession(updated, id)
       updated = { ...updated, items: nextBoard.items }
     }
     return updated
   })
-  return { ...desksState, spaces: { desks } }
+  return { ...collection, spaces: { desks } }
+}
+
+export function reconcileDesksWithSessions(
+  desksState: PersistedDesksState,
+  sessionIds: readonly string[],
+): PersistedDesksState {
+  const reconciled = reconcileSpaceCollectionWithIds(
+    { activeDeskId: desksState.activeDeskId, spaces: desksState.spaces },
+    sessionIds,
+  )
+  if (reconciled.spaces === desksState.spaces) return desksState
+  return { ...desksState, spaces: reconciled.spaces }
+}
+
+export function reconcileWorkflowDesksWithIds(
+  desksState: PersistedDesksState,
+  workflowIds: readonly string[],
+): PersistedDesksState {
+  const reconciled = reconcileSpaceCollectionWithIds(desksState.workflowSpaces, workflowIds)
+  if (reconciled === desksState.workflowSpaces) return desksState
+  return { ...desksState, workflowSpaces: reconciled }
+}
+
+export function mapWorkflowToDeskView(
+  workflow: WorkflowDefinition,
+  latestRun: WorkflowRunRecord | undefined,
+  unread: boolean,
+): DeskSessionView {
+  let agentCount = 0
+  let programCount = 0
+  for (const n of workflow.nodes) {
+    if (n.kind === 'agent') agentCount += 1
+    else programCount += 1
+  }
+  const parts: string[] = []
+  if (agentCount > 0) parts.push(`${agentCount} Agent`)
+  if (programCount > 0) parts.push(`${programCount} 程序`)
+  const subtitle = parts.length > 0 ? parts.join(' · ') : '空白画布'
+
+  const statusLabels: Record<WorkflowRunRecord['status'], string> = {
+    pending: '排队中',
+    running: '运行中',
+    completed: '已完成',
+    failed: '执行失败',
+    cancelled: '已中止',
+  }
+  const running = latestRun?.status === 'running' || latestRun?.status === 'pending'
+  const noticeDot = unread
+    ? latestRun?.status === 'failed'
+      ? 'error'
+      : 'completed'
+    : ''
+
+  return {
+    sessionId: workflow.id,
+    title: workflow.name,
+    subtitle,
+    metaText: latestRun ? statusLabels[latestRun.status] : undefined,
+    iconKind: 'workflow',
+    running,
+    noticeDot,
+  }
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {

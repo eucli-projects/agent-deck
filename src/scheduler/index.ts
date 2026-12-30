@@ -64,4 +64,16 @@ export {
   type SessionEventStreamHandle,
   type SessionEventStreamOptions,
 } from './sseStream'
+export {
+  applyWorkflowRunEvent,
+  isWorkflowRunTerminal,
+  type WorkflowNodeLiveOutput,
+} from './workflowEventReducer'
+export {
+  isTerminalWorkflowRunEvent,
+  openWorkflowRunEventStream,
+  parseWorkflowRunSseEvent,
+  type WorkflowRunStreamHandle,
+  type WorkflowRunStreamOptions,
+} from './workflowStream'
 export * from './types'

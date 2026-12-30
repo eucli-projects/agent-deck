@@ -120,7 +120,7 @@ export function createDeckRenderGlobalStyles(): Record<string, unknown> {
       color: 'var(--deck-text)',
       whiteSpace: 'nowrap',
     },
-    '.prose tbody tr:nth-child(even)': {
+    '.prose tbody tr:nth-of-type(even)': {
       background: colorMixVar('--deck-text', 3),
     },
     '.prose .fw-table-toolbar': {

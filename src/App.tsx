@@ -7,6 +7,7 @@ import CableIcon from '@mui/icons-material/Cable'
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined'
 import PaletteOutlinedIcon from '@mui/icons-material/PaletteOutlined'
 import TuneOutlinedIcon from '@mui/icons-material/TuneOutlined'
+import VpnKeyOutlinedIcon from '@mui/icons-material/VpnKeyOutlined'
 import WallpaperOutlinedIcon from '@mui/icons-material/WallpaperOutlined'
 import { NewSessionDialog } from './app/NewSessionDialog'
 import { OverviewSettingsPanel } from './app/OverviewSettingsPanel'
@@ -20,6 +21,7 @@ import {
   SessionComposerToolbarStart,
   SessionComposerTopSlot,
   SidebarHeaderActions,
+  WorkflowSidebarHeaderActions,
 } from './app/WorkspaceChrome'
 import { AppFeedback, useToast } from './feedback'
 import {
@@ -37,6 +39,7 @@ import {
   formatSessionStateLabel,
   mapPluginSummaryToView,
   mapSessionToDeskView,
+  mapWorkflowToDeskView,
 } from './scheduler/mappers'
 import { OverlayScrollbarViewport } from './scrollbar'
 import {
@@ -56,9 +59,10 @@ import type {
 import type { ChatComposerProps } from './ui/composer/ChatComposer'
 import type { ConfirmDialogProps } from './ui/dialogs/ConfirmDialog'
 import type { InstalledPluginView } from './ui/settings/pluginTypes'
-import type { PluginSummary } from './scheduler/types'
+import type { PluginSummary, WorkflowDefinition } from './scheduler/types'
 import type { SessionTimelineState } from './scheduler/eventReducer'
 import {
+  DeskSidebarPanel,
   deskAllSessionIds,
   higherPriorityNoticeDot,
   resolveDeskRows,
@@ -67,12 +71,14 @@ import {
   type DeskSessionView,
   type DeskSpaceSummary,
 } from './ui/desk'
+import { ApiKeysPanel } from './ui/settings/ApiKeysPanel'
 import { PluginStoreDialog } from './ui/settings/PluginStoreDialog'
 import { InstalledPluginsPanel } from './ui/settings/InstalledPluginsPanel'
 import { SchedulerConnectionPanel } from './ui/settings/SchedulerConnectionPanel'
 import type { SettingsNavItem, SettingsPanelEntry } from './ui/settings/SettingsPageLayout'
 import { createDeckMuiTheme } from './ui/theme/deckMuiTheme'
-import { AgentDeckWorkspace } from './ui/workspace/AgentDeckWorkspace'
+import { WorkflowWorkbench } from './ui/workflows'
+import { AgentDeckWorkspace, type WorkspaceMainMode } from './ui/workspace/AgentDeckWorkspace'
 import type { DeckTopBarPage } from './ui/workspace/DeckTopBar'
 import {
   WallpaperBackdrop,
@@ -81,10 +87,11 @@ import {
   type WallpaperSettingsModel,
 } from './wallpaper'
 
-export type DeckSettingsTab = 'connection' | 'plugins' | 'theme' | 'wallpaper' | 'overview'
+export type DeckSettingsTab = 'connection' | 'keys' | 'plugins' | 'theme' | 'wallpaper' | 'overview'
 
 const SETTINGS_NAV_ITEMS: readonly SettingsNavItem<DeckSettingsTab>[] = [
   { value: 'connection', label: '调度连接', icon: <CableIcon fontSize="small" /> },
+  { value: 'keys', label: '密钥管理', icon: <VpnKeyOutlinedIcon fontSize="small" /> },
   { value: 'plugins', label: 'Agent 插件与商店', icon: <ExtensionOutlinedIcon fontSize="small" /> },
   { value: 'theme', label: '颜色主题', icon: <PaletteOutlinedIcon fontSize="small" /> },
   { value: 'wallpaper', label: '壁纸外观', icon: <WallpaperOutlinedIcon fontSize="small" /> },
@@ -126,6 +133,28 @@ async function copyPngDataUrlToClipboard(pngDataUrl: string): Promise<void> {
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
 }
 
+function deriveSpaceViewsFromMap(
+  spaces: readonly DeckStoreSnapshot['desks']['spaces']['desks'][number][],
+  activeDeskId: string,
+  viewMap: ReadonlyMap<string, DeskSessionView>,
+): { desks: DeskSpaceSummary[]; rows: DeskRowView[] } {
+  const desks: DeskSpaceSummary[] = spaces.map((space) => {
+    const ids = deskAllSessionIds(space)
+    let noticeDot: DeskNoticeDotKind | '' = ''
+    let count = 0
+    for (const id of ids) {
+      const view = viewMap.get(id)
+      if (!view) continue
+      count += 1
+      noticeDot = higherPriorityNoticeDot(noticeDot, view.noticeDot || '')
+    }
+    return { id: space.id, name: space.name, color: space.color, itemCount: count, noticeDot }
+  })
+  const activeSpace = spaces.find((d) => d.id === activeDeskId) ?? spaces[0]
+  const rows = activeSpace ? resolveDeskRows(activeSpace, viewMap) : []
+  return { desks, rows }
+}
+
 function deriveDeskViews(snap: DeckStoreSnapshot): {
   desks: DeskSpaceSummary[]
   rows: DeskRowView[]
@@ -139,24 +168,24 @@ function deriveDeskViews(snap: DeckStoreSnapshot): {
       mapSessionToDeskView(timeline, pluginName, snap.unreadCompletedIds.has(timeline.sessionId)),
     )
   }
+  return deriveSpaceViewsFromMap(snap.desks.spaces.desks, snap.desks.activeDeskId, sessionViewMap)
+}
 
-  const desks: DeskSpaceSummary[] = snap.desks.spaces.desks.map((space) => {
-    const ids = deskAllSessionIds(space)
-    let noticeDot: DeskNoticeDotKind | '' = ''
-    let count = 0
-    for (const sid of ids) {
-      const view = sessionViewMap.get(sid)
-      if (!view) continue
-      count += 1
-      noticeDot = higherPriorityNoticeDot(noticeDot, view.noticeDot || '')
-    }
-    return { id: space.id, name: space.name, color: space.color, itemCount: count, noticeDot }
-  })
-
-  const activeSpace =
-    snap.desks.spaces.desks.find((d) => d.id === snap.desks.activeDeskId) ?? snap.desks.spaces.desks[0]
-  const rows = activeSpace ? resolveDeskRows(activeSpace, sessionViewMap) : []
-  return { desks, rows }
+function deriveWorkflowDeskViews(snap: DeckStoreSnapshot): {
+  desks: DeskSpaceSummary[]
+  rows: DeskRowView[]
+} {
+  const workflowViewMap = new Map<string, DeskSessionView>()
+  for (const wf of snap.workflows) {
+    const wfRuns = snap.runsByWorkflowId[wf.id] ?? []
+    const hasUnread = wfRuns.some((r) => snap.unreadWorkflowRunIds.has(r.id))
+    workflowViewMap.set(wf.id, mapWorkflowToDeskView(wf, wfRuns[0], hasUnread))
+  }
+  return deriveSpaceViewsFromMap(
+    snap.desks.workflowSpaces.spaces.desks,
+    snap.desks.workflowSpaces.activeDeskId,
+    workflowViewMap,
+  )
 }
 
 function isInteractiveTopbarTarget(target: EventTarget | null): boolean {
@@ -167,26 +196,34 @@ function isInteractiveTopbarTarget(target: EventTarget | null): boolean {
 }
 
 function sanitizeSettingsNavOrder(order: readonly string[]): DeckSettingsTab[] {
-  const valid = new Set<DeckSettingsTab>(['connection', 'plugins', 'theme', 'wallpaper', 'overview'])
+  const valid = new Set<DeckSettingsTab>(['connection', 'keys', 'plugins', 'theme', 'wallpaper', 'overview'])
   return order.filter((item): item is DeckSettingsTab => valid.has(item as DeckSettingsTab))
 }
 
-function syncPluginsForTab(
+function syncDataForSettingsTab(
   store: DeckStore,
   tab: DeckSettingsTab,
   status: DeckStoreSnapshot['health']['status'],
 ): void {
-  if (tab === 'plugins' && status === 'connected') {
-    void store.refreshPlugins({ silent: true })
-  }
+  if (status !== 'connected') return
+  if (tab === 'plugins') void store.refreshPlugins({ silent: true })
+  if (tab === 'keys') void store.refreshKeys({ silent: true })
 }
 
 function resolveTopBarMeta(args: {
   page: DeckTopBarPage
   activeSession: SessionTimelineState | null
   activePlugin: PluginSummary | null
+  activeWorkflow: WorkflowDefinition | null
 }): { title: string; subtitle?: string } {
   if (args.page === 'settings') return { title: '设置' }
+  if (args.page === 'workflows') {
+    if (!args.activeWorkflow) return { title: '调度任务' }
+    return {
+      title: args.activeWorkflow.name,
+      subtitle: `调度工作流 · ${args.activeWorkflow.nodes.length} 个节点`,
+    }
+  }
   if (!args.activeSession) return { title: 'agent-deck' }
   return {
     title: deriveSessionTitle(args.activeSession),
@@ -253,8 +290,17 @@ function buildSettingsPanels(args: {
   activeOverrides: readonly DisplayOverrideEntry[]
   canPickDataDir: boolean
   triggerZipImport: () => void
+  onCopyText: (text: string) => Promise<boolean>
 }): SettingsPanelEntry<DeckSettingsTab>[] {
-  const { props, snap, installedPluginViews, activeOverrides, canPickDataDir, triggerZipImport } = args
+  const {
+    props,
+    snap,
+    installedPluginViews,
+    activeOverrides,
+    canPickDataDir,
+    triggerZipImport,
+    onCopyText,
+  } = args
   const { store } = props
   return [
     {
@@ -274,6 +320,26 @@ function buildSettingsPanels(args: {
             await store.testConnection(target)
           }}
           onDisconnect={() => store.disconnect()}
+        />
+      ),
+    },
+    {
+      value: 'keys',
+      content: (
+        <ApiKeysPanel
+          connected={snap.health.status === 'connected'}
+          keys={snap.apiKeys}
+          plugins={snap.plugins}
+          loading={snap.apiKeysLoading}
+          creating={snap.apiKeyCreating}
+          revokingKeyId={snap.revokingKeyId}
+          error={snap.apiKeysError}
+          latestCreatedKey={snap.latestCreatedKey}
+          onRefresh={() => store.refreshKeys()}
+          onCreateKey={(params) => store.createKey(params)}
+          onRevokeKey={(id) => store.revokeKey(id)}
+          onDismissCreatedKey={store.dismissCreatedKeySecret}
+          onCopyText={(text) => onCopyText(text)}
         />
       ),
     },
@@ -343,24 +409,83 @@ function buildSettingsPanels(args: {
   ]
 }
 
-function buildDeleteSessionConfirm(
-  target: DeskSessionView | null,
-  onClear: () => void,
-  onDelete: (sessionId: string) => void,
-): ConfirmDialogProps | null {
-  if (!target) return null
+function buildDeleteItemConfirm(args: {
+  sessionTarget: DeskSessionView | null
+  workflowTarget: DeskSessionView | null
+  onClearSession: () => void
+  onDeleteSession: (sessionId: string) => void
+  onClearWorkflow: () => void
+  onDeleteWorkflow: (workflowId: string) => void
+}): ConfirmDialogProps | null {
+  if (args.sessionTarget) {
+    const target = args.sessionTarget
+    return {
+      open: true,
+      title: `删除会话「${target.title}」`,
+      description: '将向调度服务端停止并清理该会话记录，同时从桌面移除。',
+      confirmLabel: '确认删除',
+      tone: 'error',
+      onCancel: args.onClearSession,
+      onConfirm: () => {
+        args.onClearSession()
+        args.onDeleteSession(target.sessionId)
+      },
+    }
+  }
+  if (args.workflowTarget) {
+    const target = args.workflowTarget
+    return {
+      open: true,
+      title: `删除调度任务「${target.title}」`,
+      description: '将从调度服务端删除该工作流定义并清理在途运行记录。',
+      confirmLabel: '确认删除',
+      tone: 'error',
+      onCancel: args.onClearWorkflow,
+      onConfirm: () => {
+        args.onClearWorkflow()
+        args.onDeleteWorkflow(target.sessionId)
+      },
+    }
+  }
+  return null
+}
+
+function deriveActiveWorkflowSelection(snap: DeckStoreSnapshot) {
+  const activeWorkflow = snap.selectedWorkflowId
+    ? (snap.workflows.find((w) => w.id === snap.selectedWorkflowId) ?? null)
+    : null
+  if (!activeWorkflow) {
+    return {
+      activeWorkflow: null,
+      activeWorkflowRuns: [],
+      activeWorkflowRunId: '',
+      activeWorkflowRunDetail: null,
+      activeWorkflowLiveOutput: {},
+      activeValidationReport: null,
+      startingActiveRun: false,
+    }
+  }
+  const activeWorkflowRunId = snap.activeRunIdByWorkflowId[activeWorkflow.id] ?? ''
   return {
-    open: true,
-    title: `删除会话「${target.title}」`,
-    description: '将向调度服务端停止并清理该会话记录，同时从桌面移除。',
-    confirmLabel: '确认删除',
-    tone: 'error',
-    onCancel: onClear,
-    onConfirm: () => {
-      const targetId = target.sessionId
-      onClear()
-      onDelete(targetId)
-    },
+    activeWorkflow,
+    activeWorkflowRuns: snap.runsByWorkflowId[activeWorkflow.id] ?? [],
+    activeWorkflowRunId,
+    activeWorkflowRunDetail: activeWorkflowRunId ? (snap.runDetailsById[activeWorkflowRunId] ?? null) : null,
+    activeWorkflowLiveOutput: activeWorkflowRunId ? (snap.liveNodeOutputByRunId[activeWorkflowRunId] ?? {}) : {},
+    activeValidationReport: snap.validationByWorkflowId[activeWorkflow.id] ?? null,
+    startingActiveRun: snap.startingRunWorkflowId === activeWorkflow.id,
+  }
+}
+
+function deriveActiveSelections(snap: DeckStoreSnapshot) {
+  const activeSession = snap.activeSessionId ? (snap.sessionsById[snap.activeSessionId] ?? null) : null
+  const activePlugin = activeSession
+    ? (snap.plugins.find((p) => p.id === activeSession.record.plugin_id) ?? null)
+    : null
+  return {
+    activeSession,
+    activePlugin,
+    ...deriveActiveWorkflowSelection(snap),
   }
 }
 
@@ -384,11 +509,15 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
 
   const toast = useToast()
   const snap = React.useSyncExternalStore(store.subscribe, store.getSnapshot)
-  const [page, setPage] = React.useState<DeckTopBarPage>('chat')
+  const [mainMode, setMainMode] = React.useState<WorkspaceMainMode>('chat')
+  const [settingsOpen, setSettingsOpen] = React.useState(false)
   const [settingsTab, setSettingsTab] = React.useState<DeckSettingsTab>('connection')
   const [sidebarResizing, setSidebarResizing] = React.useState(false)
   const [deleteSessionTarget, setDeleteSessionTarget] = React.useState<DeskSessionView | null>(null)
+  const [deleteWorkflowTarget, setDeleteWorkflowTarget] = React.useState<DeskSessionView | null>(null)
+  const [workflowDraftNonce, setWorkflowDraftNonce] = React.useState(0)
   const zipInputRef = React.useRef<HTMLInputElement | null>(null)
+  const page: DeckTopBarPage = settingsOpen ? 'settings' : mainMode
 
   const activeThemePreset = resolveColorThemePreview(themeSettings, themeDraft)
   const muiTheme = React.useMemo(() => createDeckMuiTheme(activeThemePreset), [activeThemePreset])
@@ -420,7 +549,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const selectSettingsTab = React.useCallback(
     (tab: DeckSettingsTab) => {
       setSettingsTab(tab)
-      syncPluginsForTab(store, tab, snap.health.status)
+      syncDataForSettingsTab(store, tab, snap.health.status)
     },
     [snap.health.status, store],
   )
@@ -428,9 +557,32 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const openSettingsAt = React.useCallback(
     (tab: DeckSettingsTab) => {
       selectSettingsTab(tab)
-      setPage('settings')
+      setSettingsOpen(true)
     },
     [selectSettingsTab],
+  )
+
+  const handleChangeMainMode = React.useCallback(
+    (nextMode: WorkspaceMainMode) => {
+      setMainMode(nextMode)
+      setSettingsOpen(false)
+      if (nextMode === 'workflows' && snap.health.status === 'connected') {
+        void store.refreshWorkflows({ silent: true })
+      }
+    },
+    [snap.health.status, store],
+  )
+
+  const handleOpenWorkflowSession = React.useCallback(
+    (sessionId: string) => {
+      void store.openSessionById(sessionId).then((ok) => {
+        if (ok) {
+          setMainMode('chat')
+          setSettingsOpen(false)
+        }
+      })
+    },
+    [store],
   )
 
   const triggerZipImport = React.useCallback(() => {
@@ -482,6 +634,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   )
 
   const { desks, rows } = React.useMemo(() => deriveDeskViews(snap), [snap])
+  const workflowDeskViews = React.useMemo(() => deriveWorkflowDeskViews(snap), [snap])
   const installedPluginViews = React.useMemo(
     () => snap.plugins.map((p) => mapPluginSummaryToView(p, snap.pluginSchemasById[p.id])),
     [snap.plugins, snap.pluginSchemasById],
@@ -491,10 +644,17 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     [snap.plugins],
   )
 
-  const activeSession = snap.activeSessionId ? (snap.sessionsById[snap.activeSessionId] ?? null) : null
-  const activePlugin = activeSession
-    ? (snap.plugins.find((p) => p.id === activeSession.record.plugin_id) ?? null)
-    : null
+  const {
+    activeSession,
+    activePlugin,
+    activeWorkflow,
+    activeWorkflowRuns,
+    activeWorkflowRunId,
+    activeWorkflowRunDetail,
+    activeWorkflowLiveOutput,
+    activeValidationReport,
+    startingActiveRun,
+  } = deriveActiveSelections(snap)
   const activeOverrides = collectActiveOverrides(launchInfo, status)
   const overrideBadge = buildTopbarOverrideBadge(activeOverrides)
   const canPickDataDir = canPickDataDirInRuntime(tauriRuntime, status)
@@ -502,7 +662,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const topbarBlur = wallpaperSettings.surface.topbarBlur
   const composerOpacity = wallpaperSettings.surface.composerOpacity
   const composerBlur = wallpaperSettings.surface.composerBlur
-  const topBarMeta = resolveTopBarMeta({ page, activeSession, activePlugin })
+  const topBarMeta = resolveTopBarMeta({ page, activeSession, activePlugin, activeWorkflow })
 
   const appStyle = {
     '--deck-topbar-live-opacity': `${topbarOpacity}%`,
@@ -516,6 +676,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     activeOverrides,
     canPickDataDir,
     triggerZipImport,
+    onCopyText: handleCopyText,
   })
   const composerProps = buildComposerProps({
     snap,
@@ -525,11 +686,14 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     surfaceOpacity: composerOpacity,
     surfaceBlur: composerBlur,
   })
-  const confirmDialogProps = buildDeleteSessionConfirm(
-    deleteSessionTarget,
-    () => setDeleteSessionTarget(null),
-    (sid) => void store.deleteSession(sid, { purge: true }),
-  )
+  const confirmDialogProps = buildDeleteItemConfirm({
+    sessionTarget: deleteSessionTarget,
+    workflowTarget: deleteWorkflowTarget,
+    onClearSession: () => setDeleteSessionTarget(null),
+    onDeleteSession: (sid) => void store.deleteSession(sid, { purge: true }),
+    onClearWorkflow: () => setDeleteWorkflowTarget(null),
+    onDeleteWorkflow: (wid) => void store.deleteWorkflow(wid),
+  })
 
   return (
     <ThemeProvider theme={muiTheme}>
@@ -547,6 +711,8 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
         <div className="reference-content" data-area="content">
           <AgentDeckWorkspace<DeckSettingsTab>
             page={page}
+            mainMode={mainMode}
+            onChangeMainMode={handleChangeMainMode}
             topbarOpacity={topbarOpacity}
             topbarBlur={topbarBlur}
             transparentBackground={Boolean(activeWallpaper)}
@@ -561,7 +727,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
               onToggleSidebar: store.toggleSidebar,
               onClickConnection: () => openSettingsAt('connection'),
               onOpenSettings: () => openSettingsAt(settingsTab),
-              onCloseSettings: () => setPage('chat'),
+              onCloseSettings: () => setSettingsOpen(false),
               onPointerDown: handleTopbarPointerDown,
               extraActions: overrideBadge ? (
                 <TopbarOverrideBadgeButton
@@ -607,6 +773,78 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
               onRemoveSession: (session) => setDeleteSessionTarget(session),
               onDismissNotice: (session) => store.dismissSessionNotice(session.sessionId),
             }}
+            workflowSidebarHeader={
+              <WorkflowSidebarHeaderActions
+                disabled={snap.health.status !== 'connected'}
+                loading={snap.workflowsLoading}
+                onNewWorkflow={() => {
+                  void store.selectWorkflow('')
+                  setWorkflowDraftNonce((n) => n + 1)
+                }}
+                onRefreshWorkflows={() => void store.refreshWorkflows()}
+              />
+            }
+            workflowSidebar={
+              <DeskSidebarPanel
+                desks={workflowDeskViews.desks}
+                activeDeskId={snap.desks.workflowSpaces.activeDeskId}
+                rows={workflowDeskViews.rows}
+                activeSessionId={snap.selectedWorkflowId}
+                emptyText="当前桌面暂无调度任务，点击上方「新建调度任务」开始编排。"
+                onSelectDesk={store.workflowDesks.selectDesk}
+                onCreateDesk={store.workflowDesks.createDesk}
+                onRenameDesk={store.workflowDesks.renameDesk}
+                onSetDeskColor={store.workflowDesks.setDeskColor}
+                onReorderDesks={store.workflowDesks.reorderDesks}
+                onDeleteDesk={store.workflowDesks.deleteDesk}
+                onCollapseAllGroups={store.workflowDesks.collapseAllGroups}
+                onCreateGroup={store.workflowDesks.createGroup}
+                onRenameGroup={store.workflowDesks.renameGroup}
+                onSetGroupColor={store.workflowDesks.setGroupColor}
+                onMoveGroupToDesk={store.workflowDesks.moveGroupToDesk}
+                onDissolveGroup={store.workflowDesks.dissolveGroup}
+                onRemoveGroupWithSessions={store.workflowDesks.removeGroupWithItems}
+                onToggleGroupCollapsed={store.workflowDesks.toggleGroupCollapsed}
+                onMoveUnit={store.workflowDesks.moveUnit}
+                onMoveUnitToGroupEnd={store.workflowDesks.moveUnitToGroupEnd}
+                onOpenSession={(item) => void store.selectWorkflow(item.sessionId)}
+                onRemoveSession={(item) => setDeleteWorkflowTarget(item)}
+                onDismissNotice={(item) => store.dismissWorkflowUnread(item.sessionId)}
+              />
+            }
+            workflowWorkbench={
+              <WorkflowWorkbench
+                connected={snap.health.status === 'connected'}
+                workflow={activeWorkflow}
+                plugins={snap.plugins}
+                saving={snap.workflowSaving}
+                validationReport={activeValidationReport}
+                validating={snap.workflowValidating}
+                startingRun={startingActiveRun}
+                runs={activeWorkflowRuns}
+                activeRunId={activeWorkflowRunId}
+                activeRunDetail={activeWorkflowRunDetail}
+                liveOutputByNode={activeWorkflowLiveOutput}
+                unreadRunIds={snap.unreadWorkflowRunIds}
+                cancellingRunId={snap.cancellingRunId}
+                draftNonce={workflowDraftNonce}
+                onSaveWorkflow={(input, existingId) =>
+                  existingId ? store.replaceWorkflow(existingId, input) : store.createWorkflow(input)
+                }
+                onDeleteWorkflow={(id) => store.deleteWorkflow(id)}
+                onValidateWorkflow={(id) => store.validateWorkflow(id)}
+                onStartRun={(id) => store.startWorkflowRun(id)}
+                onSelectRun={(runId) => {
+                  if (activeWorkflow) void store.selectWorkflowRun(activeWorkflow.id, runId)
+                }}
+                onMarkRunRead={(runId) => store.markWorkflowRunRead(runId)}
+                onRefreshRuns={(wfId) => void store.refreshWorkflowRuns(wfId)}
+                onCancelRun={(runId) => void store.cancelWorkflowRun(runId)}
+                onOpenSession={handleOpenWorkflowSession}
+                onCopyText={(text) => void handleCopyText(text)}
+                onNotify={(msg, kind) => toast.show(msg, kind ?? 'info')}
+              />
+            }
             chatList={{
               messages: activeSession?.messages ?? [],
               sessionKey: snap.activeSessionId,

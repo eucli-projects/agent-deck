@@ -15,6 +15,8 @@ export type DeskSessionView = {
   metaText?: string
   /** 可选头像图片地址 */
   avatarUrl?: string
+  /** 条目图标类型（默认 session 机器人图标，workflow 展示工作流拓扑图标） */
+  iconKind?: 'session' | 'workflow'
   /** 是否为未发送临时草稿会话（淡色呈现） */
   isDraft?: boolean
   /** 是否正在运行 */

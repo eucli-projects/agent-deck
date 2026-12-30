@@ -1,4 +1,4 @@
-// 多桌面布局的纯状态变更操作集：封装 Wave 2 src/ui/desk/model.ts，提供不可变更新与跨桌面转移分组。
+// 多桌面布局的纯状态变更操作集：同源复用一套 DeskSpaceCollection 引擎服务「会话桌面」与「调度任务桌面」。
 
 import {
   addDeskSession,
@@ -19,12 +19,12 @@ import {
 } from '../ui/desk/model'
 import type { DeckDeskBoard, DeckDeskSpace } from '../ui/desk/types'
 import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './mappers'
-import type { PersistedDesksState } from './types'
+import type { DeskSpaceCollection, PersistedDesksState } from './types'
 
-function mapActiveDesk(
-  state: PersistedDesksState,
+function mapActiveCollectionDesk(
+  state: DeskSpaceCollection,
   updater: (board: DeckDeskBoard) => DeckDeskBoard,
-): PersistedDesksState {
+): DeskSpaceCollection {
   let changed = false
   const desks = state.spaces.desks.map((desk): DeckDeskSpace => {
     if (desk.id !== state.activeDeskId) return desk
@@ -36,77 +36,77 @@ function mapActiveDesk(
   return changed ? { ...state, spaces: { desks } } : state
 }
 
-export function applySelectDesk(state: PersistedDesksState, deskId: string): PersistedDesksState {
-  if (!state.spaces.desks.some((d) => d.id === deskId) || state.activeDeskId === deskId) {
-    return state
-  }
+// ---- 通用多工作桌面集合原语（供会话与调度任务双侧共用） ----
+
+export function collectionSelectDesk(state: DeskSpaceCollection, deskId: string): DeskSpaceCollection {
+  if (!state.spaces.desks.some((d) => d.id === deskId) || state.activeDeskId === deskId) return state
   return { ...state, activeDeskId: deskId }
 }
 
-export function applyCreateDesk(state: PersistedDesksState): PersistedDesksState {
+export function collectionCreateDesk(state: DeskSpaceCollection): DeskSpaceCollection {
   const { spaces, created } = createDeskSpace(state.spaces)
   return { ...state, spaces, activeDeskId: created.id }
 }
 
-export function applyRenameDesk(state: PersistedDesksState, deskId: string, name: string): PersistedDesksState {
+export function collectionRenameDesk(state: DeskSpaceCollection, deskId: string, name: string): DeskSpaceCollection {
   const spaces = updateDeskSpace(state.spaces, deskId, { name })
   return spaces === state.spaces ? state : { ...state, spaces }
 }
 
-export function applySetDeskColor(state: PersistedDesksState, deskId: string, color: string): PersistedDesksState {
+export function collectionSetDeskColor(state: DeskSpaceCollection, deskId: string, color: string): DeskSpaceCollection {
   const spaces = updateDeskSpace(state.spaces, deskId, { color })
   return spaces === state.spaces ? state : { ...state, spaces }
 }
 
-export function applyReorderDesks(
-  state: PersistedDesksState,
+export function collectionReorderDesks(
+  state: DeskSpaceCollection,
   fromDeskId: string,
   toDeskId: string,
-): PersistedDesksState {
+): DeskSpaceCollection {
   const spaces = reorderDeskSpaces(state.spaces, fromDeskId, toDeskId)
   return spaces === state.spaces ? state : { ...state, spaces }
 }
 
-export function applyDeleteDesk(state: PersistedDesksState, deskId: string): PersistedDesksState {
+export function collectionDeleteDesk(state: DeskSpaceCollection, deskId: string): DeskSpaceCollection {
   const res = removeDeskSpace(state.spaces, deskId)
   if (!res.changed) return state
   const activeDeskId = state.activeDeskId === deskId ? res.nextActiveDeskId : state.activeDeskId
   return { ...state, spaces: res.spaces, activeDeskId }
 }
 
-export function applyCreateGroup(state: PersistedDesksState): PersistedDesksState {
-  return mapActiveDesk(state, (board) => createDeskGroup(board))
+export function collectionCreateGroup(state: DeskSpaceCollection): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => createDeskGroup(board))
 }
 
-export function applyRenameGroup(state: PersistedDesksState, groupId: string, name: string): PersistedDesksState {
-  return mapActiveDesk(state, (board) => updateDeskGroup(board, groupId, { name }))
+export function collectionRenameGroup(state: DeskSpaceCollection, groupId: string, name: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => updateDeskGroup(board, groupId, { name }))
 }
 
-export function applySetGroupColor(state: PersistedDesksState, groupId: string, color: string): PersistedDesksState {
-  return mapActiveDesk(state, (board) => updateDeskGroup(board, groupId, { color }))
+export function collectionSetGroupColor(state: DeskSpaceCollection, groupId: string, color: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => updateDeskGroup(board, groupId, { color }))
 }
 
-export function applyToggleGroupCollapsed(state: PersistedDesksState, groupId: string): PersistedDesksState {
-  return mapActiveDesk(state, (board) => toggleDeskGroupCollapsed(board, groupId))
+export function collectionToggleGroupCollapsed(state: DeskSpaceCollection, groupId: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => toggleDeskGroupCollapsed(board, groupId))
 }
 
-export function applyCollapseAllGroups(state: PersistedDesksState): PersistedDesksState {
-  return mapActiveDesk(state, (board) => collapseAllDeskGroups(board))
+export function collectionCollapseAllGroups(state: DeskSpaceCollection): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => collapseAllDeskGroups(board))
 }
 
-export function applyDissolveGroup(state: PersistedDesksState, groupId: string): PersistedDesksState {
-  return mapActiveDesk(state, (board) => dissolveDeskGroup(board, groupId))
+export function collectionDissolveGroup(state: DeskSpaceCollection, groupId: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => dissolveDeskGroup(board, groupId))
 }
 
-export function applyRemoveGroupWithSessions(state: PersistedDesksState, groupId: string): PersistedDesksState {
-  return mapActiveDesk(state, (board) => removeDeskGroupWithSessions(board, groupId))
+export function collectionRemoveGroupWithItems(state: DeskSpaceCollection, groupId: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => removeDeskGroupWithSessions(board, groupId))
 }
 
-export function applyMoveGroupToDesk(
-  state: PersistedDesksState,
+export function collectionMoveGroupToDesk(
+  state: DeskSpaceCollection,
   groupId: string,
   toDeskId: string,
-): PersistedDesksState {
+): DeskSpaceCollection {
   if (toDeskId === state.activeDeskId) return state
   const sourceDesk = state.spaces.desks.find((d) => d.id === state.activeDeskId)
   const targetDesk = state.spaces.desks.find((d) => d.id === toDeskId)
@@ -132,42 +132,94 @@ export function applyMoveGroupToDesk(
   return { ...state, spaces: { desks } }
 }
 
-export function applyMoveUnit(
-  state: PersistedDesksState,
+export function collectionMoveUnit(
+  state: DeskSpaceCollection,
   activeUnitId: string,
   overUnitId: string,
-): PersistedDesksState {
-  return mapActiveDesk(state, (board) => moveDeskUnit(board, activeUnitId, overUnitId))
+): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => moveDeskUnit(board, activeUnitId, overUnitId))
 }
 
-export function applyMoveUnitToGroupEnd(
-  state: PersistedDesksState,
+export function collectionMoveUnitToGroupEnd(
+  state: DeskSpaceCollection,
   activeUnitId: string,
   groupId: string,
-): PersistedDesksState {
-  return mapActiveDesk(state, (board) => moveDeskUnitToGroupEnd(board, activeUnitId, groupId))
+): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => moveDeskUnitToGroupEnd(board, activeUnitId, groupId))
 }
 
-export function applyAddSessionToActiveDesk(
-  state: PersistedDesksState,
-  sessionId: string,
-): PersistedDesksState {
-  return mapActiveDesk(state, (board) => addDeskSession(board, sessionId))
+export function collectionAddItemToActiveDesk(state: DeskSpaceCollection, itemId: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => addDeskSession(board, itemId))
 }
 
-export function applyRemoveSessionFromAllDesks(
-  state: PersistedDesksState,
-  sessionId: string,
-): PersistedDesksState {
+export function collectionRemoveItemFromAllDesks(state: DeskSpaceCollection, itemId: string): DeskSpaceCollection {
   let changed = false
   const desks = state.spaces.desks.map((desk): DeckDeskSpace => {
-    const nextBoard = removeDeskSession(desk, sessionId)
+    const nextBoard = removeDeskSession(desk, itemId)
     if (nextBoard.items === desk.items) return desk
     changed = true
     return { ...desk, items: nextBoard.items, updatedAt: Date.now() }
   })
   return changed ? { ...state, spaces: { desks } } : state
 }
+
+// ---- 会话桌面快捷包装（保持原有导出契约 100% 兼容） ----
+
+function withSessionCollection(
+  state: PersistedDesksState,
+  fn: (c: DeskSpaceCollection) => DeskSpaceCollection,
+): PersistedDesksState {
+  const current: DeskSpaceCollection = { activeDeskId: state.activeDeskId, spaces: state.spaces }
+  const next = fn(current)
+  if (next === current) return state
+  return { ...state, activeDeskId: next.activeDeskId, spaces: next.spaces }
+}
+
+export function withWorkflowCollection(
+  state: PersistedDesksState,
+  fn: (c: DeskSpaceCollection) => DeskSpaceCollection,
+): PersistedDesksState {
+  const next = fn(state.workflowSpaces)
+  if (next === state.workflowSpaces) return state
+  return { ...state, workflowSpaces: next }
+}
+
+export const applySelectDesk = (s: PersistedDesksState, id: string) =>
+  withSessionCollection(s, (c) => collectionSelectDesk(c, id))
+export const applyCreateDesk = (s: PersistedDesksState) =>
+  withSessionCollection(s, collectionCreateDesk)
+export const applyRenameDesk = (s: PersistedDesksState, id: string, name: string) =>
+  withSessionCollection(s, (c) => collectionRenameDesk(c, id, name))
+export const applySetDeskColor = (s: PersistedDesksState, id: string, color: string) =>
+  withSessionCollection(s, (c) => collectionSetDeskColor(c, id, color))
+export const applyReorderDesks = (s: PersistedDesksState, fromId: string, toId: string) =>
+  withSessionCollection(s, (c) => collectionReorderDesks(c, fromId, toId))
+export const applyDeleteDesk = (s: PersistedDesksState, id: string) =>
+  withSessionCollection(s, (c) => collectionDeleteDesk(c, id))
+export const applyCreateGroup = (s: PersistedDesksState) =>
+  withSessionCollection(s, collectionCreateGroup)
+export const applyRenameGroup = (s: PersistedDesksState, id: string, name: string) =>
+  withSessionCollection(s, (c) => collectionRenameGroup(c, id, name))
+export const applySetGroupColor = (s: PersistedDesksState, id: string, color: string) =>
+  withSessionCollection(s, (c) => collectionSetGroupColor(c, id, color))
+export const applyToggleGroupCollapsed = (s: PersistedDesksState, id: string) =>
+  withSessionCollection(s, (c) => collectionToggleGroupCollapsed(c, id))
+export const applyCollapseAllGroups = (s: PersistedDesksState) =>
+  withSessionCollection(s, collectionCollapseAllGroups)
+export const applyDissolveGroup = (s: PersistedDesksState, id: string) =>
+  withSessionCollection(s, (c) => collectionDissolveGroup(c, id))
+export const applyRemoveGroupWithSessions = (s: PersistedDesksState, id: string) =>
+  withSessionCollection(s, (c) => collectionRemoveGroupWithItems(c, id))
+export const applyMoveGroupToDesk = (s: PersistedDesksState, id: string, toDeskId: string) =>
+  withSessionCollection(s, (c) => collectionMoveGroupToDesk(c, id, toDeskId))
+export const applyMoveUnit = (s: PersistedDesksState, activeId: string, overId: string) =>
+  withSessionCollection(s, (c) => collectionMoveUnit(c, activeId, overId))
+export const applyMoveUnitToGroupEnd = (s: PersistedDesksState, activeId: string, groupId: string) =>
+  withSessionCollection(s, (c) => collectionMoveUnitToGroupEnd(c, activeId, groupId))
+export const applyAddSessionToActiveDesk = (s: PersistedDesksState, sid: string) =>
+  withSessionCollection(s, (c) => collectionAddItemToActiveDesk(c, sid))
+export const applyRemoveSessionFromAllDesks = (s: PersistedDesksState, sid: string) =>
+  withSessionCollection(s, (c) => collectionRemoveItemFromAllDesks(c, sid))
 
 export function applyToggleSidebar(state: PersistedDesksState): PersistedDesksState {
   return { ...state, sidebarOpen: !state.sidebarOpen }

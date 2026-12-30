@@ -3,7 +3,7 @@ import { Box, Paper, Stack, Tooltip, Typography, type SxProps, type Theme } from
 
 export type SettingsSurfaceTone = 'default' | 'muted' | 'selected' | 'danger' | 'info'
 
-export type SettingsSurfaceProps = {
+export type SettingsSurfaceProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'style'> & {
   children: React.ReactNode
   sx?: SxProps<Theme>
   style?: React.CSSProperties
@@ -66,10 +66,12 @@ const SETTINGS_FORM_CONTROL_SX = {
 
 // 无线条设置表面：依靠柔和底色差、留白与轻阴影建立层级，零分割线/轮廓描边。
 export function SettingsSurface(props: SettingsSurfaceProps) {
+  const { children, sx, style, ...rest } = props
   return (
     <Paper
       elevation={0}
-      style={props.style}
+      style={style}
+      {...rest}
       sx={[
         {
           p: { xs: 1.5, sm: 1.75 },
@@ -80,21 +82,22 @@ export function SettingsSurface(props: SettingsSurfaceProps) {
           boxShadow: 'var(--deck-card-shadow)',
           ...SETTINGS_FORM_CONTROL_SX,
         },
-        ...sxList(props.sx),
+        ...sxList(sx),
       ]}
     >
-      {props.children}
+      {children}
     </Paper>
   )
 }
 
 export const SettingsSection = React.forwardRef<HTMLDivElement, SettingsSectionProps>(
   function SettingsSection(props, ref) {
-    const tone = props.tone || 'default'
+    const { children, tone = 'default', sx, style, ...rest } = props
     return (
       <Box
         ref={ref}
-        style={props.style}
+        style={style}
+        {...rest}
         sx={[
           {
             p: { xs: 1.25, sm: 1.5 },
@@ -104,10 +107,10 @@ export const SettingsSection = React.forwardRef<HTMLDivElement, SettingsSectionP
               tone === 'selected' ? '0 0 0 2px var(--deck-accent-ring)' : 'var(--deck-shadow-soft)',
             ...SETTINGS_FORM_CONTROL_SX,
           },
-          ...sxList(props.sx),
+          ...sxList(sx),
         ]}
       >
-        {props.children}
+        {children}
       </Box>
     )
   },
@@ -115,9 +118,10 @@ export const SettingsSection = React.forwardRef<HTMLDivElement, SettingsSectionP
 
 export const SettingsListItem = React.forwardRef<HTMLDivElement, SettingsSectionProps>(
   function SettingsListItem(props, ref) {
+    const { children, tone = 'default', sx, style, ...rest } = props
     return (
-      <SettingsSection ref={ref} tone={props.tone || 'default'} style={props.style} sx={[{ p: 1.25 }, ...sxList(props.sx)]}>
-        {props.children}
+      <SettingsSection ref={ref} tone={tone} style={style} {...rest} sx={[{ p: 1.25 }, ...sxList(sx)]}>
+        {children}
       </SettingsSection>
     )
   },
@@ -223,8 +227,9 @@ export function SettingsSaveBadge(props: SettingsSaveBadgeProps) {
               position: 'absolute',
               top: -3,
               right: -3,
-              width: 8,
-              height: 8,
+              zIndex: 2,
+              width: 9,
+              height: 9,
               borderRadius: '50%',
               bgcolor: 'var(--deck-warning)',
               boxShadow: '0 0 0 2px var(--deck-surface)',

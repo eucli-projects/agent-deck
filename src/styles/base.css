@@ -23,6 +23,7 @@ body {
 *,
 *::before,
 *::after {
+  box-sizing: border-box;
   scrollbar-width: none;
 }
 
@@ -40,17 +41,6 @@ body {
   width: auto;
   height: auto;
   display: block;
-}
-
-.reference-app,
-.reference-app *,
-.reference-toast-viewport,
-.reference-toast-viewport *,
-.reference-scrollbar-viewport,
-.reference-scrollbar-viewport *,
-.reference-modal-backdrop,
-.reference-modal-backdrop * {
-  box-sizing: border-box;
 }
 
 .reference-app {
