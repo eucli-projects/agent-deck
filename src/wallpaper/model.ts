@@ -20,6 +20,8 @@ export type WallpaperSurfaceTuning = {
   veilBlur: number
   topbarOpacity: number
   topbarBlur: number
+  composerOpacity: number
+  composerBlur: number
 }
 
 export type WallpaperSettings = {
@@ -43,12 +45,18 @@ export const WALLPAPER_TOPBAR_OPACITY_MIN = 0
 export const WALLPAPER_TOPBAR_OPACITY_MAX = 100
 export const WALLPAPER_TOPBAR_BLUR_MIN = 0
 export const WALLPAPER_TOPBAR_BLUR_MAX = 24
+export const WALLPAPER_COMPOSER_OPACITY_MIN = 40
+export const WALLPAPER_COMPOSER_OPACITY_MAX = 100
+export const WALLPAPER_COMPOSER_BLUR_MIN = 0
+export const WALLPAPER_COMPOSER_BLUR_MAX = 24
 
 export const DEFAULT_WALLPAPER_SURFACE: WallpaperSurfaceTuning = {
   veilOpacity: 78,
   veilBlur: 6,
   topbarOpacity: 82,
   topbarBlur: 10,
+  composerOpacity: 86,
+  composerBlur: 10,
 }
 
 const WALLPAPER_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
@@ -168,6 +176,22 @@ export function normalizeWallpaperSurface(raw: unknown): WallpaperSurfaceTuning 
         WALLPAPER_TOPBAR_BLUR_MIN,
         WALLPAPER_TOPBAR_BLUR_MAX,
         DEFAULT_WALLPAPER_SURFACE.topbarBlur,
+      ),
+    ),
+    composerOpacity: Math.round(
+      clampNumber(
+        obj.composerOpacity,
+        WALLPAPER_COMPOSER_OPACITY_MIN,
+        WALLPAPER_COMPOSER_OPACITY_MAX,
+        DEFAULT_WALLPAPER_SURFACE.composerOpacity,
+      ),
+    ),
+    composerBlur: Math.round(
+      clampNumber(
+        obj.composerBlur,
+        WALLPAPER_COMPOSER_BLUR_MIN,
+        WALLPAPER_COMPOSER_BLUR_MAX,
+        DEFAULT_WALLPAPER_SURFACE.composerBlur,
       ),
     ),
   }

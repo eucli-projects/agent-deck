@@ -202,4 +202,37 @@ describe('SessionHotControls 会话底栏高频热切换控件', () => {
     expect(policyBtn.disabled).toBe(true)
     expect(effortBtn.disabled).toBe(true)
   })
+
+  it('同语义类别（如 thought_level 与回退 effort）自动去重，不出现重复胶囊', () => {
+    const duplicatedOptions: OptionDescriptor[] = [
+      ...SAMPLE_OPTIONS.slice(0, 1),
+      {
+        id: 'thought_level',
+        name: 'Thinking Level',
+        category: 'effort',
+        option_type: 'select',
+        choices: [
+          { value: 'low', label: 'Low' },
+          { value: 'high', label: 'High' },
+        ],
+        default_value: 'high',
+        current_value: 'high',
+      },
+      SAMPLE_OPTIONS[1],
+    ]
+    const timeline = createTimelineState(makeDetail({ snapshotOptions: duplicatedOptions }))
+
+    renderInTheme(
+      <SessionHotControls
+        timeline={timeline}
+        plugin={makePlugin(duplicatedOptions)}
+        disabled={false}
+        updating={false}
+        onUpdateSession={vi.fn()}
+      />,
+    )
+
+    expect(host!.querySelector('[data-hot-option-id="thought_level"]')).toBeTruthy()
+    expect(host!.querySelector('[data-hot-option-id="effort"]')).toBeNull()
+  })
 })

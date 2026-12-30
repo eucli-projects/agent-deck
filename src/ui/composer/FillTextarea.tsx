@@ -34,6 +34,32 @@ const FILL_INPUT_SX = {
 
 const IME_PROCESSING_KEY_CODE = 229
 
+function buildOutlinedInputSx(radius: number, embedded: boolean) {
+  if (embedded) {
+    return {
+      borderRadius: `${radius}px`,
+      bgcolor: 'transparent',
+      color: 'var(--deck-text)',
+      boxShadow: 'none',
+      px: 1.25,
+      py: 0.75,
+      '&:hover': { bgcolor: 'transparent', boxShadow: 'none' },
+      '&.Mui-focused': { bgcolor: 'transparent', boxShadow: 'none' },
+    }
+  }
+  return {
+    borderRadius: `${radius}px`,
+    bgcolor: 'var(--deck-input-bg)',
+    color: 'var(--deck-text)',
+    transition: 'background-color 140ms ease, box-shadow 140ms ease',
+    '&:hover': { bgcolor: 'var(--deck-hover-bg)' },
+    '&.Mui-focused': {
+      bgcolor: 'var(--deck-input-focus-bg)',
+      boxShadow: '0 0 0 2px var(--deck-accent-ring)',
+    },
+  }
+}
+
 function isImeComposingKeyEvent(
   event: React.KeyboardEvent,
   composingFlag: boolean,
@@ -54,12 +80,24 @@ export type FillTextareaProps = {
   maxRows?: number
   radius?: number
   fill?: boolean
+  /** 嵌入悬浮输入栏外壳时透明铺底，避免双层框线与底色遮挡磨砂通透感。 */
+  embedded?: boolean
   disabled?: boolean
   readOnly?: boolean
   inputRef?: React.MutableRefObject<HTMLTextAreaElement | HTMLInputElement | null>
   /** 非组合态单按 Enter 时触发；未传或按 Shift+Enter 时保留原生换行。 */
   onSubmit?: () => void
   onPaste?: (event: React.ClipboardEvent<HTMLDivElement>) => void
+}
+
+const FILL_TEXTAREA_DEFAULTS = {
+  minRows: 2,
+  maxRows: 8,
+  radius: 16,
+  fill: false,
+  embedded: false,
+  disabled: false,
+  readOnly: false,
 }
 
 // 自适应高度（或撑满父级）的多行文本域：内建自定义滚动条与中文输入法组合态防误触 Enter。
@@ -70,16 +108,17 @@ export function FillTextarea(props: FillTextareaProps) {
     label,
     ariaLabel,
     placeholder,
-    minRows = 2,
-    maxRows = 8,
-    radius = 16,
-    fill = false,
-    disabled = false,
-    readOnly = false,
+    minRows,
+    maxRows,
+    radius,
+    fill,
+    embedded,
+    disabled,
+    readOnly,
     inputRef,
     onSubmit,
     onPaste,
-  } = props
+  } = { ...FILL_TEXTAREA_DEFAULTS, ...props }
 
   const boxRef = React.useRef<HTMLDivElement | null>(null)
   const localRef = React.useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
@@ -152,17 +191,7 @@ export function FillTextarea(props: FillTextareaProps) {
         }}
         sx={[
           {
-            '& .MuiOutlinedInput-root': {
-              borderRadius: `${radius}px`,
-              bgcolor: 'var(--deck-input-bg)',
-              color: 'var(--deck-text)',
-              transition: 'background-color 140ms ease, box-shadow 140ms ease',
-              '&:hover': { bgcolor: 'var(--deck-hover-bg)' },
-              '&.Mui-focused': {
-                bgcolor: 'var(--deck-input-focus-bg)',
-                boxShadow: '0 0 0 2px var(--deck-accent-ring)',
-              },
-            },
+            '& .MuiOutlinedInput-root': buildOutlinedInputSx(radius, embedded),
             '& .MuiOutlinedInput-root textarea': customScrollbarHiddenSx,
             '& .MuiOutlinedInput-notchedOutline': { border: 0 },
             '&:hover .MuiOutlinedInput-notchedOutline': { border: 0 },

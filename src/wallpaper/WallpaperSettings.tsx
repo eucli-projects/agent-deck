@@ -11,6 +11,10 @@ import {
 } from './imageStore'
 import {
   DEFAULT_WALLPAPER_VIEW,
+  WALLPAPER_COMPOSER_BLUR_MAX,
+  WALLPAPER_COMPOSER_BLUR_MIN,
+  WALLPAPER_COMPOSER_OPACITY_MAX,
+  WALLPAPER_COMPOSER_OPACITY_MIN,
   WALLPAPER_TOPBAR_BLUR_MAX,
   WALLPAPER_TOPBAR_BLUR_MIN,
   WALLPAPER_TOPBAR_OPACITY_MAX,
@@ -84,6 +88,66 @@ function WallpaperPreviewBox(props: {
   )
 }
 
+type SurfaceControlSpec = {
+  key: keyof WallpaperSurfaceTuning
+  label: string
+  min: number
+  max: number
+  unit: '%' | 'px'
+  requiresWallpaper: boolean
+}
+
+const SURFACE_CONTROL_SPECS: readonly SurfaceControlSpec[] = [
+  {
+    key: 'veilOpacity',
+    label: '背景白纱透明度',
+    min: WALLPAPER_VEIL_OPACITY_MIN,
+    max: WALLPAPER_VEIL_OPACITY_MAX,
+    unit: '%',
+    requiresWallpaper: true,
+  },
+  {
+    key: 'veilBlur',
+    label: '背景磨砂度',
+    min: WALLPAPER_VEIL_BLUR_MIN,
+    max: WALLPAPER_VEIL_BLUR_MAX,
+    unit: 'px',
+    requiresWallpaper: true,
+  },
+  {
+    key: 'topbarOpacity',
+    label: '顶栏透明度',
+    min: WALLPAPER_TOPBAR_OPACITY_MIN,
+    max: WALLPAPER_TOPBAR_OPACITY_MAX,
+    unit: '%',
+    requiresWallpaper: false,
+  },
+  {
+    key: 'topbarBlur',
+    label: '顶栏磨砂度',
+    min: WALLPAPER_TOPBAR_BLUR_MIN,
+    max: WALLPAPER_TOPBAR_BLUR_MAX,
+    unit: 'px',
+    requiresWallpaper: false,
+  },
+  {
+    key: 'composerOpacity',
+    label: '输入栏透明度',
+    min: WALLPAPER_COMPOSER_OPACITY_MIN,
+    max: WALLPAPER_COMPOSER_OPACITY_MAX,
+    unit: '%',
+    requiresWallpaper: false,
+  },
+  {
+    key: 'composerBlur',
+    label: '输入栏磨砂度',
+    min: WALLPAPER_COMPOSER_BLUR_MIN,
+    max: WALLPAPER_COMPOSER_BLUR_MAX,
+    unit: 'px',
+    requiresWallpaper: false,
+  },
+]
+
 function WallpaperSurfacePanel(props: {
   surface: WallpaperSurfaceTuning
   enabled: boolean
@@ -93,59 +157,30 @@ function WallpaperSurfacePanel(props: {
 }) {
   const { surface, enabled, busy, onPreview, onCommit } = props
   return (
-    <article className="reference-panel">
-      <h2>表面融合调节</h2>
+    <article className="reference-panel" data-testid="surface-tuning-panel">
+      <h2>表面融合与悬浮调节</h2>
       <p className="reference-muted">
         {enabled
-          ? '白纱底色自动取自当前主题画布色，透明度越低越透出壁纸，磨砂度越大背景越柔和。'
-          : '启用壁纸后即可调节背景与顶栏的透明度和磨砂度。'}
+          ? '背景白纱自动取自当前主题画布色；顶栏与悬浮输入栏的透明度和磨砂度实时作用于对话视口。'
+          : '顶栏与悬浮输入栏的透明度和磨砂度随时可调；启用壁纸后可额外调节背景白纱融合度。'}
       </p>
 
       <div className="reference-surface-tuning-grid">
-        <RangeSlider
-          label="背景白纱透明度"
-          min={WALLPAPER_VEIL_OPACITY_MIN}
-          max={WALLPAPER_VEIL_OPACITY_MAX}
-          step={1}
-          value={surface.veilOpacity}
-          disabled={busy || !enabled}
-          formatValue={v => `${v}%`}
-          onChange={v => onPreview('veilOpacity', v)}
-          onCommit={v => onCommit('veilOpacity', v)}
-        />
-        <RangeSlider
-          label="背景磨砂度"
-          min={WALLPAPER_VEIL_BLUR_MIN}
-          max={WALLPAPER_VEIL_BLUR_MAX}
-          step={1}
-          value={surface.veilBlur}
-          disabled={busy || !enabled}
-          formatValue={v => `${v}px`}
-          onChange={v => onPreview('veilBlur', v)}
-          onCommit={v => onCommit('veilBlur', v)}
-        />
-        <RangeSlider
-          label="顶栏透明度"
-          min={WALLPAPER_TOPBAR_OPACITY_MIN}
-          max={WALLPAPER_TOPBAR_OPACITY_MAX}
-          step={1}
-          value={surface.topbarOpacity}
-          disabled={busy || !enabled}
-          formatValue={v => `${v}%`}
-          onChange={v => onPreview('topbarOpacity', v)}
-          onCommit={v => onCommit('topbarOpacity', v)}
-        />
-        <RangeSlider
-          label="顶栏磨砂度"
-          min={WALLPAPER_TOPBAR_BLUR_MIN}
-          max={WALLPAPER_TOPBAR_BLUR_MAX}
-          step={1}
-          value={surface.topbarBlur}
-          disabled={busy || !enabled}
-          formatValue={v => `${v}px`}
-          onChange={v => onPreview('topbarBlur', v)}
-          onCommit={v => onCommit('topbarBlur', v)}
-        />
+        {SURFACE_CONTROL_SPECS.map((spec) => (
+          <div key={spec.key} data-surface-control={spec.key}>
+            <RangeSlider
+              label={spec.label}
+              min={spec.min}
+              max={spec.max}
+              step={1}
+              value={surface[spec.key]}
+              disabled={busy || (spec.requiresWallpaper && !enabled)}
+              formatValue={v => `${v}${spec.unit}`}
+              onChange={v => onPreview(spec.key, v)}
+              onCommit={v => onCommit(spec.key, v)}
+            />
+          </div>
+        ))}
       </div>
     </article>
   )

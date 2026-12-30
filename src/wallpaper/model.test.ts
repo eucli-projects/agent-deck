@@ -66,7 +66,14 @@ describe('多预设可调视角壁纸系统', () => {
     expect(normalized.presets.some(item => item.id === 'bad-path')).toBe(false)
     const misty = normalized.presets.find(item => item.id === 'builtin-misty-peaks')
     expect(misty?.view).toEqual({ x: 25, y: 75, scale: 1.8 })
-    expect(normalized.surface).toEqual({ veilOpacity: 96, veilBlur: 0, topbarOpacity: 60, topbarBlur: 12 })
+    expect(normalized.surface).toEqual({
+      veilOpacity: 96,
+      veilBlur: 0,
+      topbarOpacity: 60,
+      topbarBlur: 12,
+      composerOpacity: 86,
+      composerBlur: 10,
+    })
     expect(resolveActiveWallpaper(normalized)?.id).toBe('wp-custom-1')
   })
 
@@ -102,6 +109,17 @@ describe('多预设可调视角壁纸系统', () => {
 
     expect(wallpaperVeilAlpha(0, 8)).toBe(0.01)
     expect(wallpaperVeilAlpha(0, 0)).toBe(0)
-    expect(normalizeWallpaperSurface(null).veilOpacity).toBe(78)
+    expect(normalizeWallpaperSurface(null)).toEqual({
+      veilOpacity: 78,
+      veilBlur: 6,
+      topbarOpacity: 82,
+      topbarBlur: 10,
+      composerOpacity: 86,
+      composerBlur: 10,
+    })
+    expect(normalizeWallpaperSurface({ composerOpacity: 10, composerBlur: 99 })).toMatchObject({
+      composerOpacity: 40,
+      composerBlur: 24,
+    })
   })
 })

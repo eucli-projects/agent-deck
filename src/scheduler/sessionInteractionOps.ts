@@ -203,7 +203,6 @@ export function createSessionInteractionOps(
           ...prev,
           interjectionsBySessionId: { ...prev.interjectionsBySessionId, [sessionId]: [] },
         }))
-        host.notify('已发送中止指令', 'info')
       } catch (error) {
         host.notify(storeErrorText(error, '中止会话失败'), 'error')
       }

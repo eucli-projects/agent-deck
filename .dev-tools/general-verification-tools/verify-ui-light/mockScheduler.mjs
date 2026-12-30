@@ -322,7 +322,7 @@ export function startMockSchedulerServer(port, expectedKey) {
           {
             type: 'turn.finished',
             stop_reason: 'end_turn',
-            usage: { input_tokens: 18, output_tokens: 46 },
+            usage: { input_tokens: 18, output_tokens: 46, context_used: 4000, context_size: 100000 },
           },
           turn,
         )

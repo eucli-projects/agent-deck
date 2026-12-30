@@ -365,10 +365,23 @@ describe('Wave 2A 对话交互、工具块、权限审批与结构化表单', ()
     })
     expect(onOpenMermaid).toHaveBeenCalledWith(mermaidEl)
 
-    // 复制助手消息
-    const copyBtns = Array.from(host!.querySelectorAll('button[aria-label="复制消息"]')) as HTMLButtonElement[]
+    // 悬停助手消息后在底部操作栏显形复制按钮，并触发复制回调
+    const assistantRow = host!.querySelector('[data-message-id="m2"]') as HTMLElement
+    expect(assistantRow.querySelector('[data-deck-message-actions]')?.getAttribute('data-deck-message-actions')).toBe(
+      'hidden',
+    )
+    expect(assistantRow.querySelector('button[aria-label="复制消息"]')).toBeNull()
     act(() => {
-      copyBtns[1].click()
+      assistantRow.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+      assistantRow.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))
+    })
+    expect(assistantRow.querySelector('[data-deck-message-actions]')?.getAttribute('data-deck-message-actions')).toBe(
+      'revealed',
+    )
+    const copyBtn = assistantRow.querySelector('button[aria-label="复制消息"]') as HTMLButtonElement
+    expect(copyBtn).toBeTruthy()
+    act(() => {
+      copyBtn.click()
     })
     expect(onCopyText).toHaveBeenCalledWith('架构分析完成')
 
@@ -384,17 +397,19 @@ describe('Wave 2A 对话交互、工具块、权限审批与结构化表单', ()
 
   it('ChatMessageRow 使助手消息无外层卡片底色与阴影，用户短消息为圆角矩形而非半圆胶囊', () => {
     const messages: ChatMessageView[] = [
-      { id: 'u-short', sender: 'user', text: '你好' },
+      { id: 'u-short', sender: 'user', text: '你好', timestampText: '21:08:48' },
       {
         id: 'a-plain',
         sender: 'assistant',
         authorName: 'Antigravity',
+        metaText: '输入 120 · 输出 36',
+        timestampText: '21:08:50',
         blocks: [{ kind: 'text', id: 't1', text: '你好，有什么可以帮你？' }],
       },
       { id: 's-note', sender: 'system', text: '调度提示' },
     ]
 
-    renderInTheme(<ChatMessageList messages={messages} sessionKey="style-check" />)
+    renderInTheme(<ChatMessageList messages={messages} sessionKey="style-check" onCopyText={vi.fn()} />)
 
     const userRow = host!.querySelector('[data-message-id="u-short"]') as HTMLElement
     const userPaper = userRow.querySelector('[data-message-surface]') as HTMLElement
@@ -402,6 +417,12 @@ describe('Wave 2A 对话交互、工具块、权限审批与结构化表单', ()
     expect(userPaper.getAttribute('data-message-surface')).toBe('card')
     const userStyle = getComputedStyle(userPaper)
     expect(userStyle.borderRadius).toBe('14px')
+    // 用户气泡内部不再混入顶部标题或时间戳，元数据沉底至消息行底部操作栏
+    expect(userPaper.textContent?.trim()).toBe('你好')
+    const userActionBar = userRow.querySelector('[data-deck-message-actions]') as HTMLElement
+    expect(userActionBar).toBeTruthy()
+    expect(userActionBar.textContent).toContain('21:08:48')
+    expect(Boolean(userPaper.compareDocumentPosition(userActionBar) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
 
     const assistantRow = host!.querySelector('[data-message-id="a-plain"]') as HTMLElement
     const assistantPaper = assistantRow.querySelector('[data-message-surface]') as HTMLElement
@@ -412,7 +433,16 @@ describe('Wave 2A 对话交互、工具块、权限审批与结构化表单', ()
     expect(assistantStyle.backgroundImage).toBe('none')
     expect(assistantStyle.boxShadow).toBe('none')
     expect(['0px', '0']).toContain(assistantStyle.borderRadius)
-    expect(assistantRow.textContent).toContain('你好，有什么可以帮你？')
+    expect(assistantPaper.textContent).toContain('你好，有什么可以帮你？')
+    expect(assistantPaper.textContent).not.toContain('21:08:50')
+    const assistantActionBar = assistantRow.querySelector('[data-deck-message-actions]') as HTMLElement
+    expect(assistantActionBar).toBeTruthy()
+    expect(assistantActionBar.textContent).toContain('Antigravity')
+    expect(assistantActionBar.textContent).toContain('输入 120 · 输出 36')
+    expect(assistantActionBar.textContent).toContain('21:08:50')
+    expect(Boolean(assistantPaper.compareDocumentPosition(assistantActionBar) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+      true,
+    )
 
     const systemRow = host!.querySelector('[data-message-id="s-note"]') as HTMLElement
     const systemPaper = systemRow.querySelector('[data-message-surface]') as HTMLElement

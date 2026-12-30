@@ -16,7 +16,9 @@ export type ChatMessageListProps = {
   reasoningRenderMarkdown?: boolean
   loading?: boolean
   autoScroll?: boolean
+  topPaddingPx?: number
   bottomPaddingPx?: number
+  backToBottomOffsetPx?: number
   emptyState?: React.ReactNode
   submittingPermissionMap?: Readonly<Record<string, string>>
   submittingElicitationIds?: ReadonlySet<string>
@@ -59,7 +61,9 @@ export const ChatMessageList = React.memo(function ChatMessageList(props: ChatMe
     reasoningRenderMarkdown = true,
     loading = false,
     autoScroll = true,
+    topPaddingPx = 16,
     bottomPaddingPx = 24,
+    backToBottomOffsetPx = 12,
     emptyState,
     submittingPermissionMap,
     submittingElicitationIds,
@@ -90,6 +94,7 @@ export const ChatMessageList = React.memo(function ChatMessageList(props: ChatMe
       axis="y"
       stickToBottom={autoScroll}
       backToBottom={autoScroll}
+      backToBottomOffsetPx={backToBottomOffsetPx}
       onClick={handleViewportClick}
       hostSx={{ flex: 1, minHeight: 0, width: '100%' }}
       scrollSx={{ height: '100%' }}
@@ -98,7 +103,7 @@ export const ChatMessageList = React.memo(function ChatMessageList(props: ChatMe
         width: '100%',
         mx: 'auto',
         px: { xs: 1.5, sm: 2.5 },
-        pt: 2,
+        pt: `${Math.max(12, topPaddingPx)}px`,
         pb: `${Math.max(16, bottomPaddingPx)}px`,
       }}
     >

@@ -6,8 +6,7 @@ import CableIcon from '@mui/icons-material/Cable'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import StorefrontIcon from '@mui/icons-material/Storefront'
-import { formatUsageSummary, type SessionTimelineState } from '../scheduler/eventReducer'
-import { formatSessionStateLabel, shortenDirectoryPath } from '../scheduler/mappers'
+import { formatContextUsageLabel, formatUsageSummary, type SessionTimelineState } from '../scheduler/eventReducer'
 import type { PluginSummary, UpdateSessionParams } from '../scheduler/types'
 import { SettingsPill } from '../ui/settings/SettingsSurfaces'
 import type { SchedulerConnectionStatus } from '../ui/settings/SchedulerConnectionPanel'
@@ -139,12 +138,11 @@ export function SessionComposerToolbarStart(props: {
   onUpdateSession?: (patch: UpdateSessionParams) => void | Promise<unknown>
 }) {
   const { timeline, plugin, controlsDisabled = false, updating = false, onUpdateSession } = props
-  const usageText = formatUsageSummary(timeline.snapshot.usage)
-  const shortCwd = shortenDirectoryPath(timeline.record.cwd)
+  const contextLabel = formatContextUsageLabel(timeline.snapshot.usage)
+  const fullUsageText = formatUsageSummary(timeline.snapshot.usage)
 
   return (
     <>
-      <SettingsPill tone="selected">{plugin?.name || timeline.record.plugin_id}</SettingsPill>
       {onUpdateSession ? (
         <SessionHotControls
           timeline={timeline}
@@ -154,20 +152,22 @@ export function SessionComposerToolbarStart(props: {
           onUpdateSession={onUpdateSession}
         />
       ) : null}
-      <SettingsPill tone={timeline.snapshot.state === 'error' ? 'danger' : 'muted'}>
-        {formatSessionStateLabel(timeline.snapshot.state)}
-      </SettingsPill>
-      {shortCwd ? (
-        <Tooltip title={timeline.record.cwd}>
-          <Box component="span" sx={{ display: 'inline-flex', maxWidth: 220 }}>
-            <SettingsPill tone="muted">{shortCwd}</SettingsPill>
+      {contextLabel ? (
+        <Tooltip title={fullUsageText || contextLabel}>
+          <Box component="span" data-testid="composer-context-pill" sx={{ display: 'inline-flex' }}>
+            <SettingsPill
+              tone="muted"
+              sx={{
+                minHeight: 26,
+                fontWeight: 700,
+                fontVariantNumeric: 'tabular-nums',
+                color: 'var(--deck-text-muted)',
+              }}
+            >
+              {contextLabel}
+            </SettingsPill>
           </Box>
         </Tooltip>
-      ) : null}
-      {usageText ? (
-        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', px: 0.5 }} noWrap>
-          {usageText}
-        </Typography>
       ) : null}
     </>
   )

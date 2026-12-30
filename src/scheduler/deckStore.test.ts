@@ -685,7 +685,8 @@ describe('DeckStore 调度状态与交互编排', () => {
     expect(store.getSnapshot().sessionsById['sess-live'].record.permission_policy).toBe('auto_approve_reads')
     expect(store.getSnapshot().sessionsById['sess-live'].record.options.effort).toBe('medium')
     expect(store.getSnapshot().sessionsById['sess-live'].messages).toHaveLength(1)
-    expect(notices.some((n) => n.kind === 'success' && n.msg.includes('已更新会话运行配置'))).toBe(true)
+    // 输入区底栏热切换操作成功不弹 Toast，避免遮挡输入区
+    expect(notices).toEqual([])
 
     // 失败场景：严禁伪造更新后的状态
     failNextPatch = true

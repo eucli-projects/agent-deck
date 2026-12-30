@@ -4,6 +4,7 @@ import {
   applySchedulerEvents,
   createTimelineState,
   deriveSessionNoticeDot,
+  formatContextUsageLabel,
   recordSubmittedElicitationAnswers,
 } from './eventReducer'
 import type { SchedulerEvent, SessionDetail } from './types'
@@ -367,5 +368,72 @@ describe('scheduler eventReducer', () => {
     })
     expect(state.snapshot.options?.[0]?.current_value).toBe('high')
     expect(state.record.options.effort).toBe('high')
+  })
+
+  it('formatContextUsageLabel 仅在上下文容量有效时返回百分比胶囊文案，不混入输入输出计数', () => {
+    expect(formatContextUsageLabel({ input_tokens: 12058, output_tokens: 2055 })).toBe('')
+    expect(
+      formatContextUsageLabel({
+        input_tokens: 12058,
+        output_tokens: 2055,
+        context_used: 4000,
+        context_size: 100000,
+      }),
+    ).toBe('上下文 4%')
+    expect(formatContextUsageLabel({ context_used: 200000, context_size: 100000 })).toBe('上下文 100%')
+  })
+
+  it('tool.updated 携带流式输出增量时追加到 streamOutput 而不覆盖工具原始 input', () => {
+    let state = createTimelineState(makeBaseDetail())
+    state = applySchedulerEvents(
+      state,
+      [
+        {
+          v: 1,
+          seq: 1,
+          ts: '2026-12-29T10:00:01.000Z',
+          session_id: 'sess-1',
+          turn: 1,
+          type: 'turn.started',
+          prompt: '执行测试',
+        },
+        {
+          v: 1,
+          seq: 2,
+          ts: '2026-12-29T10:00:02.000Z',
+          session_id: 'sess-1',
+          turn: 1,
+          type: 'tool.started',
+          id: 't-shell',
+          title: 'Run tests',
+          kind: 'execute',
+          input: { command: 'cargo test' },
+        },
+        {
+          v: 1,
+          seq: 3,
+          ts: '2026-12-29T10:00:02.500Z',
+          session_id: 'sess-1',
+          turn: 1,
+          type: 'tool.updated',
+          id: 't-shell',
+          input: { stream: 'stdout', delta: 'running 10 tests\n' },
+        },
+        {
+          v: 1,
+          seq: 4,
+          ts: '2026-12-29T10:00:03.000Z',
+          session_id: 'sess-1',
+          turn: 1,
+          type: 'tool.updated',
+          id: 't-shell',
+          input: { stream: 'stdout', delta: 'ok.\n' },
+        },
+      ],
+      true,
+    )
+    const toolBlock = state.messages[1].blocks?.find((b) => b.kind === 'tool_call')
+    expect(toolBlock?.kind === 'tool_call' && toolBlock.toolCall.input).toEqual({ command: 'cargo test' })
+    expect(toolBlock?.kind === 'tool_call' && toolBlock.toolCall.streamOutput).toBe('running 10 tests\nok.\n')
   })
 })

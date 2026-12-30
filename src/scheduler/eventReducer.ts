@@ -7,6 +7,7 @@ import {
   deriveSessionNoticeDot,
   ensureAssistantMessage,
   finalizeActiveReasoningBlocks,
+  formatContextUsageLabel,
   formatIsoClock,
   formatToolDurationLabel,
   formatUsageSummary,
@@ -38,6 +39,7 @@ import type {
 
 export {
   deriveSessionNoticeDot,
+  formatContextUsageLabel,
   formatToolDurationLabel,
   formatUsageSummary,
   isSessionRunning,
@@ -323,15 +325,26 @@ function handleToolStarted(
   }
 }
 
+function extractToolStreamDelta(input: unknown): string | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null
+  const record = input as Record<string, unknown>
+  if (typeof record.delta !== 'string' || !record.delta) return null
+  const keys = Object.keys(record)
+  if (keys.every((k) => k === 'delta' || k === 'stream')) return record.delta
+  return null
+}
+
 function handleToolUpdated(
   state: SessionTimelineState,
   event: Extract<SchedulerEvent, { type: 'tool.updated' }>,
 ): SessionTimelineState {
+  const streamDelta = extractToolStreamDelta(event.input)
   const updated = updateToolBlockInMessages(state.messages, event.id, (prev) => ({
     ...prev,
     title: event.title ?? prev.title,
     toolKind: event.kind ?? prev.toolKind,
-    input: event.input !== undefined ? event.input : prev.input,
+    input: streamDelta !== null ? prev.input : (event.input !== undefined ? event.input : prev.input),
+    streamOutput: streamDelta !== null ? `${prev.streamOutput ?? ''}${streamDelta}` : prev.streamOutput,
   }))
   return {
     ...state,

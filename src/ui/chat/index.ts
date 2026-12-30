@@ -1,4 +1,9 @@
 export { AssistantReasoningPanel, type AssistantReasoningPanelProps } from './AssistantReasoningPanel'
+export {
+  ChatMessageActionBar,
+  MESSAGE_ROW_ACTION_BAR_HEIGHT,
+  type ChatMessageActionBarProps,
+} from './ChatMessageActionBar'
 export { ChatMessageList, type ChatMessageListProps } from './ChatMessageList'
 export { ChatMessageRow, type ChatMessageRowProps } from './ChatMessageRow'
 export { ElicitationFormCard, type ElicitationFormCardProps } from './ElicitationFormCard'
