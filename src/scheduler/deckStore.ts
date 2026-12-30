@@ -55,9 +55,11 @@ import {
 } from './sessionInteractionOps'
 import { openSessionEventStream, type SessionEventStreamHandle } from './sseStream'
 import {
+  DEFAULT_CLIENT_VERSION,
   buildDefaultOptionsMap,
   createInitialDeckSnapshot,
   defaultNewSessionDialog,
+  reconcileNewSessionDialog,
   storeErrorText,
   type DeckStoreNotifyKind,
   type DeckStoreOptions,
@@ -94,7 +96,7 @@ export class DeckStore {
   constructor(options: DeckStoreOptions = {}) {
     this.fetchImpl = options.fetchImpl
     this.timeouts = options.timeouts
-    this.clientVersion = options.clientVersion ?? '0.1.0'
+    this.clientVersion = options.clientVersion ?? DEFAULT_CLIENT_VERSION
     this.persistSchedulerFn = options.persistScheduler
     this.persistDesksFn = options.persistDesks
     this.notifyFn = options.notify
@@ -106,6 +108,7 @@ export class DeckStore {
       createClient: () => this.createClient(),
       isDisposed: () => this.disposed,
       notify: (msg, kind) => this.notify(msg, kind),
+      applyPluginsList: (plugins) => this.applyPluginsList(plugins),
       upsertPluginSummary: (plugin, schema) => this.upsertPluginSummary(plugin, schema),
     })
 
@@ -179,6 +182,28 @@ export class DeckStore {
     }
   }
 
+  private applyPluginsList(plugins: PluginSummary[]): void {
+    let probePluginId = ''
+    let probeCwd = '.'
+    this.setState((prev) => {
+      const reconciled = reconcileNewSessionDialog(prev.newSessionDialog, plugins)
+      probePluginId = reconciled.shouldProbePluginId
+      probeCwd = reconciled.dialog.cwd
+      return {
+        ...prev,
+        plugins,
+        selectedPluginId:
+          prev.selectedPluginId && plugins.some((p) => p.id === prev.selectedPluginId)
+            ? prev.selectedPluginId
+            : (plugins[0]?.id ?? ''),
+        pluginsLoading: false,
+        pluginsError: '',
+        newSessionDialog: reconciled.dialog,
+      }
+    })
+    if (probePluginId) void this.probeNewSessionOptions(probePluginId, probeCwd)
+  }
+
   private upsertPluginSummary(plugin: PluginSummary, schema?: Record<string, unknown> | null): void {
     this.setState((prev) => {
       const idx = prev.plugins.findIndex((p) => p.id === plugin.id)
@@ -207,30 +232,47 @@ export class DeckStore {
 
   async testConnection(target: SchedulerConnectionConfig): Promise<boolean> {
     const normalized = normalizePersistedScheduler(target)
+    const sameAsSaved =
+      normalized.url === this.state.connection.url &&
+      normalized.apiKey === this.state.connection.apiKey
+    const previousStatus = this.state.health.status
+    const gen = sameAsSaved ? ++this.connectionGeneration : this.connectionGeneration
     this.setState((prev) => ({
       ...prev,
       connectionBusy: { ...prev.connectionBusy, testing: true },
-      health: { ...prev.health, status: 'connecting', message: '正在探测调度服务端…' },
+      health: {
+        ...prev.health,
+        status: 'connecting',
+        clientVersion: this.clientVersion,
+        message: '正在探测调度服务端…',
+      },
     }))
     try {
       const client = this.createClient(normalized)
       const { health, latencyMs } = await client.health()
+      if (this.disposed || (sameAsSaved && gen !== this.connectionGeneration)) return false
+      if (sameAsSaved) {
+        return await this.completeSavedTargetTest(client, health, latencyMs, gen)
+      }
       if (normalized.apiKey) await client.listPlugins()
+      if (this.disposed) return false
       this.setState((prev) => ({
         ...prev,
         connectionBusy: { ...prev.connectionBusy, testing: false },
         health: {
-          status: 'connected',
+          ...prev.health,
+          status: previousStatus === 'connecting' ? 'disconnected' : previousStatus,
           serverVersion: health.version,
           clientVersion: this.clientVersion,
           latencyMs,
           checkedAtText: formatClockTime(Date.now()),
-          message: `已连通 ${health.service}（${health.installed_plugins} 个插件，${health.active_sessions} 个活跃会话）`,
+          message: `测试通过：${health.service}（请点击「保存配置」应用新参数）`,
         },
       }))
-      this.notify('调度服务端连接测试通过', 'success')
+      this.notify('连接测试通过，请点击「保存配置」应用新参数', 'success')
       return true
     } catch (error) {
+      if (this.disposed || (sameAsSaved && gen !== this.connectionGeneration)) return false
       const msg = storeErrorText(error, '无法连接调度服务端')
       this.setState((prev) => ({
         ...prev,
@@ -246,6 +288,33 @@ export class DeckStore {
       this.notify(`连接测试失败：${msg}`, 'error')
       return false
     }
+  }
+
+  private async completeSavedTargetTest(
+    client: SchedulerHttpClient,
+    health: { service: string; version: string; installed_plugins: number; active_sessions: number },
+    latencyMs: number,
+    gen: number,
+  ): Promise<boolean> {
+    const [pluginsRes, sessionsRes] = await Promise.all([client.listPlugins(), client.listSessions()])
+    if (this.disposed || gen !== this.connectionGeneration) return false
+    this.applySyncedData(pluginsRes.plugins, sessionsRes.sessions, {
+      status: 'connected',
+      serverVersion: health.version,
+      clientVersion: this.clientVersion,
+      latencyMs,
+      checkedAtText: formatClockTime(Date.now()),
+      message: `已连通 ${health.service}（${health.installed_plugins} 个插件，${health.active_sessions} 个活跃会话）`,
+    })
+    this.setState((prev) => ({
+      ...prev,
+      connectionBusy: { ...prev.connectionBusy, testing: false },
+    }))
+    if (this.state.activeSessionId) {
+      await this.ensureSessionLoadedAndStreaming(this.state.activeSessionId)
+    }
+    this.notify('调度服务端连接测试通过', 'success')
+    return true
   }
 
   async saveConnection(target: SchedulerConnectionConfig): Promise<boolean> {
@@ -290,6 +359,7 @@ export class DeckStore {
     const gen = ++this.connectionGeneration
     this.setState((prev) => ({
       ...prev,
+      pluginsLoading: true,
       health: { ...prev.health, status: 'connecting', clientVersion: this.clientVersion },
     }))
     try {
@@ -317,6 +387,7 @@ export class DeckStore {
       const msg = storeErrorText(error, '连接调度服务端失败')
       this.setState((prev) => ({
         ...prev,
+        pluginsLoading: false,
         health: {
           ...prev.health,
           status: 'error',
@@ -335,6 +406,8 @@ export class DeckStore {
     sessions: SessionDetail[],
     health: SchedulerHealthView,
   ): void {
+    let probePluginId = ''
+    let probeCwd = '.'
     this.setState((prev) => {
       const nextSessionsById: Record<string, SessionTimelineState> = {}
       const order: string[] = []
@@ -350,18 +423,24 @@ export class DeckStore {
           : (plugins[0]?.id ?? '')
       const activeSessionId =
         prev.activeSessionId && nextSessionsById[prev.activeSessionId] ? prev.activeSessionId : (order[0] ?? '')
+      const reconciled = reconcileNewSessionDialog(prev.newSessionDialog, plugins)
+      probePluginId = reconciled.shouldProbePluginId
+      probeCwd = reconciled.dialog.cwd
       return {
         ...prev,
         health,
         plugins,
         selectedPluginId,
+        pluginsLoading: false,
         pluginsError: '',
         sessionsById: nextSessionsById,
         sessionOrder: order,
         activeSessionId,
         desks: reconcileDesksWithSessions(prev.desks, order),
+        newSessionDialog: reconciled.dialog,
       }
     })
+    if (probePluginId) void this.probeNewSessionOptions(probePluginId, probeCwd)
   }
 
   // ---- 插件与商店委托 ----
@@ -370,7 +449,7 @@ export class DeckStore {
     this.setState((prev) => (prev.selectedPluginId === pluginId ? prev : { ...prev, selectedPluginId: pluginId }))
   }
 
-  refreshPlugins = () => this.pluginOps.refreshPlugins()
+  refreshPlugins = (options?: { silent?: boolean }) => this.pluginOps.refreshPlugins(options)
   togglePluginEnabled = (id: string, enabled: boolean) => this.pluginOps.togglePluginEnabled(id, enabled)
   savePluginConfig = (id: string, config: Record<string, unknown>) => this.pluginOps.savePluginConfig(id, config)
   uninstallPlugin = (id: string, opts: { purgeData: boolean }) => this.pluginOps.uninstallPlugin(id, opts)
@@ -399,6 +478,9 @@ export class DeckStore {
     }))
     if (defaultPlugin?.capabilities.configOptions) {
       void this.probeNewSessionOptions(defaultPlugin.id, '.')
+    }
+    if (this.state.health.status === 'connected' && !this.state.pluginsLoading) {
+      void this.refreshPlugins({ silent: true })
     }
   }
 

@@ -175,7 +175,6 @@ function DeskGroupTagRenameForm(props: {
           onChange={(event) => setName(event.target.value)}
           inputProps={{ maxLength: DESK_GROUP_NAME_MAX }}
           fullWidth
-          sx={{ mt: 0.5 }}
           onKeyDown={(event) => {
             if (event.key !== 'Enter') return
             event.preventDefault()

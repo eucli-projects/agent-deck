@@ -18,12 +18,13 @@ export type PluginOpsHost = {
   createClient: () => SchedulerHttpClient
   isDisposed: () => boolean
   notify: (message: string, kind?: DeckStoreNotifyKind) => void
+  applyPluginsList: (plugins: PluginSummary[]) => void
   upsertPluginSummary: (plugin: PluginSummary, schema?: Record<string, unknown> | null) => void
 }
 
 export type PluginOpsController = {
   stopAllPolling: () => void
-  refreshPlugins: () => Promise<void>
+  refreshPlugins: (options?: { silent?: boolean }) => Promise<void>
   togglePluginEnabled: (pluginId: string, enabled: boolean) => Promise<void>
   savePluginConfig: (pluginId: string, config: Record<string, unknown>) => Promise<void>
   uninstallPlugin: (pluginId: string, options: { purgeData: boolean }) => Promise<void>
@@ -86,24 +87,15 @@ export function createPluginOps(host: PluginOpsHost): PluginOpsController {
     scheduleNext()
   }
 
-  async function refreshPlugins(): Promise<void> {
+  async function refreshPlugins(options?: { silent?: boolean }): Promise<void> {
     host.setState((prev) => ({ ...prev, pluginsLoading: true, pluginsError: '' }))
     try {
       const res = await host.createClient().listPlugins()
-      host.setState((prev) => ({
-        ...prev,
-        plugins: res.plugins,
-        selectedPluginId:
-          prev.selectedPluginId && res.plugins.some((p) => p.id === prev.selectedPluginId)
-            ? prev.selectedPluginId
-            : (res.plugins[0]?.id ?? ''),
-        pluginsLoading: false,
-        pluginsError: '',
-      }))
+      host.applyPluginsList(res.plugins)
     } catch (error) {
       const msg = storeErrorText(error, '加载已安装插件失败')
       host.setState((prev) => ({ ...prev, pluginsLoading: false, pluginsError: msg }))
-      host.notify(msg, 'error')
+      if (!options?.silent) host.notify(msg, 'error')
     }
   }
 

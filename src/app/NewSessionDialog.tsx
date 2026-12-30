@@ -36,6 +36,7 @@ const PERMISSION_POLICY_OPTIONS: Array<{ value: PermissionPolicy; label: string;
 export type NewSessionDialogProps = {
   state: NewSessionDialogState
   plugins: readonly PluginSummary[]
+  pluginsLoading?: boolean
   onClose: () => void
   onChangeDraft: (
     patch: Partial<Pick<NewSessionDialogState, 'pluginId' | 'cwd' | 'permissionPolicy' | 'options'>>,
@@ -136,7 +137,7 @@ function DynamicOptionsSection(props: {
   const { pluginId, cwd, options, probedOptions, probing, disabled, onProbe, onChangeOption } = props
   return (
     <SettingsSection tone="default" sx={{ bgcolor: 'var(--deck-surface-muted)' }}>
-      <Stack spacing={1}>
+      <Stack spacing={1.75}>
         <Stack direction="row" spacing={1} alignItems="center">
           <Typography variant="body2" sx={{ fontWeight: 900, flex: 1 }}>
             插件运行选项
@@ -153,7 +154,7 @@ function DynamicOptionsSection(props: {
         </Stack>
 
         {probedOptions.length > 0 ? (
-          <Stack spacing={1}>
+          <Stack spacing={1.75}>
             {probedOptions.map((desc) => (
               <DynamicOptionControl
                 key={desc.id}
@@ -175,7 +176,16 @@ function DynamicOptionsSection(props: {
 }
 
 export function NewSessionDialog(props: NewSessionDialogProps) {
-  const { state, plugins, onClose, onChangeDraft, onProbeOptions, onSubmit, onOpenStore } = props
+  const {
+    state,
+    plugins,
+    pluginsLoading = false,
+    onClose,
+    onChangeDraft,
+    onProbeOptions,
+    onSubmit,
+    onOpenStore,
+  } = props
   const enabledPlugins = React.useMemo(
     () => plugins.filter((p) => p.enabled && p.health.status === 'ready'),
     [plugins],
@@ -199,28 +209,39 @@ export function NewSessionDialog(props: NewSessionDialogProps) {
         </DialogTitle>
 
         <DialogContent>
-          <Stack spacing={1.5} sx={{ pt: 0.5 }}>
+          <Stack spacing={2}>
             {enabledPlugins.length === 0 ? (
-              <SettingsSection sx={{ bgcolor: 'var(--deck-warning-soft)' }}>
-                <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
-                  <Typography variant="body2" sx={{ color: 'var(--deck-text)' }}>
-                    当前没有可用的已启用 Agent 插件，请先在插件管理中启用或从插件商店安装。
-                  </Typography>
-                  {onOpenStore ? (
-                    <Button
-                      size="small"
-                      variant="contained"
-                      startIcon={<StorefrontIcon fontSize="small" />}
-                      onClick={() => {
-                        onClose()
-                        onOpenStore()
-                      }}
-                    >
-                      插件商店
-                    </Button>
-                  ) : null}
-                </Stack>
-              </SettingsSection>
+              pluginsLoading ? (
+                <SettingsSection sx={{ bgcolor: 'var(--deck-surface)' }}>
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <CircularProgress size={16} />
+                    <Typography variant="body2" sx={{ color: 'var(--deck-text-muted)' }}>
+                      正在同步已安装插件…
+                    </Typography>
+                  </Stack>
+                </SettingsSection>
+              ) : (
+                <SettingsSection sx={{ bgcolor: 'var(--deck-warning-soft)' }}>
+                  <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+                    <Typography variant="body2" sx={{ color: 'var(--deck-text)' }}>
+                      当前没有可用的已启用 Agent 插件，请先在插件管理中启用或从插件商店安装。
+                    </Typography>
+                    {onOpenStore ? (
+                      <Button
+                        size="small"
+                        variant="contained"
+                        startIcon={<StorefrontIcon fontSize="small" />}
+                        onClick={() => {
+                          onClose()
+                          onOpenStore()
+                        }}
+                      >
+                        插件商店
+                      </Button>
+                    ) : null}
+                  </Stack>
+                </SettingsSection>
+              )
             ) : null}
 
             <FormControl size="small" fullWidth disabled={state.creating}>

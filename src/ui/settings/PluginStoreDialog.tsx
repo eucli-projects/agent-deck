@@ -339,8 +339,8 @@ export function PluginStoreDialog(props: PluginStoreDialogProps) {
         </IconButton>
       </DialogTitle>
 
-      <DialogContent sx={{ bgcolor: 'var(--deck-surface-muted)' }}>
-        <Stack spacing={1.25} sx={{ pt: 0.5 }}>
+      <DialogContent>
+        <Stack spacing={1.25}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'center' }}>
             <TextField
               size="small"

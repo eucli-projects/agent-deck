@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import packageJson from '../../package.json'
 import { deskSessionRowId } from '../ui/desk/model'
 import { createDeckStore } from './deckStore'
 import type { PluginSummary, SchedulerEvent, SessionDetail } from './types'
@@ -392,6 +393,183 @@ describe('DeckStore 调度状态与交互编排', () => {
     expect(store.getSnapshot().interjectionsBySessionId['s-run']?.[0]?.text).toBe('排入下回合')
 
     sse.close()
+    store.dispose()
+  })
+
+  it('启动探活失败后点击测试连接（同已保存配置）应立即同步插件与会话，无需先去插件页手动刷新', async () => {
+    let online = false
+    const antigravity = makePlugin({ id: 'antigravity', name: 'Antigravity Native ACP Plugin' })
+    const codex = makePlugin({ id: 'codex', name: 'Codex Native App-Server Plugin' })
+    const existingSession = makeSession('sess-existing', 'idle')
+
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      if (!online) throw new TypeError('Failed to fetch')
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.3.1',
+          active_sessions: 1,
+          installed_plugins: 2,
+        })
+      }
+      if (url.endsWith('/v1/plugins')) return jsonRes({ plugins: [antigravity, codex] })
+      if (url.endsWith('/v1/sessions')) return jsonRes({ sessions: [existingSession] })
+      if (url.includes('/v1/sessions/sess-existing/events')) return jsonRes({ events: [] })
+      if (url.includes('/v1/sessions/sess-existing/stream')) {
+        return new Response(createControllableSseStream().stream, { status: 200 })
+      }
+      if (url.includes('/v1/plugins/antigravity?probe_options=true')) {
+        return jsonRes({ plugin: antigravity, options: antigravity.options })
+      }
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'saved-key' },
+      fetchImpl: fetchMock,
+    })
+
+    // 1. 启动时调度服务未连通 -> error 且插件为空
+    const firstOk = await store.connectAndSync({ silent: true })
+    expect(firstOk).toBe(false)
+    expect(store.getSnapshot().health.status).toBe('error')
+    expect(store.getSnapshot().plugins).toHaveLength(0)
+
+    // 2. 服务端恢复后用户点击「测试连接」（URL 与密钥与已保存一致，保存按钮禁用）
+    online = true
+    const testedOk = await store.testConnection({ url: 'http://127.0.0.1:9380', apiKey: 'saved-key' })
+    expect(testedOk).toBe(true)
+    expect(store.getSnapshot().health.status).toBe('connected')
+    expect(store.getSnapshot().plugins.map((p) => p.id)).toEqual(['antigravity', 'codex'])
+    expect(store.getSnapshot().sessionOrder).toEqual(['sess-existing'])
+
+    // 3. 直接打开「新建会话」立即预选已启用插件，无需进插件页刷新
+    store.openNewSessionDialog()
+    expect(store.getSnapshot().newSessionDialog.pluginId).toBe('antigravity')
+    store.dispose()
+  })
+
+  it('测试尚未保存的新连接参数通过时仅反馈探活信息，不伪造已连接状态', async () => {
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.3.1',
+          active_sessions: 0,
+          installed_plugins: 1,
+        })
+      }
+      if (url.endsWith('/v1/plugins')) return jsonRes({ plugins: [makePlugin()] })
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: '' },
+      fetchImpl: fetchMock,
+    })
+
+    const ok = await store.testConnection({ url: 'http://127.0.0.1:9380', apiKey: 'unsaved-new-key' })
+    expect(ok).toBe(true)
+    expect(store.getSnapshot().health.serverVersion).toBe('0.3.1')
+    expect(store.getSnapshot().health.status).toBe('disconnected')
+    store.dispose()
+  })
+
+  it('打开新建会话弹窗时自动向服务端同步最新插件，并在到达后自动预选且探测运行选项', async () => {
+    let remotePlugins: PluginSummary[] = []
+    const codex = makePlugin({ id: 'codex', name: 'Codex Plugin' })
+
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.3.1',
+          active_sessions: 0,
+          installed_plugins: remotePlugins.length,
+        })
+      }
+      if (url.endsWith('/v1/plugins')) return jsonRes({ plugins: remotePlugins })
+      if (url.endsWith('/v1/sessions')) return jsonRes({ sessions: [] })
+      if (url.includes('/v1/plugins/codex?probe_options=true')) {
+        return jsonRes({ plugin: codex, options: codex.options })
+      }
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl: fetchMock,
+    })
+
+    // 首次连通时远端尚无插件
+    await store.connectAndSync()
+    expect(store.getSnapshot().plugins).toHaveLength(0)
+
+    // 外部（如 CLI）安装了新插件，用户直接点「新建会话」
+    remotePlugins = [codex]
+    store.openNewSessionDialog()
+    await vi.waitFor(() => {
+      expect(store.getSnapshot().plugins.map((p) => p.id)).toEqual(['codex'])
+      expect(store.getSnapshot().newSessionDialog.pluginId).toBe('codex')
+      expect(store.getSnapshot().newSessionDialog.options).toMatchObject({ model: 'gpt-5' })
+    })
+    store.dispose()
+  })
+
+  it('首启同步尚在进行中就打开新建会话弹窗，同步落地后应自动补选已启用插件', async () => {
+    let releasePlugins!: () => void
+    const pluginsGate = new Promise<void>((resolve) => {
+      releasePlugins = resolve
+    })
+    const codex = makePlugin({ id: 'codex', name: 'Codex Plugin' })
+
+    const fetchMock: typeof fetch = vi.fn(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/health')) {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.3.1',
+          active_sessions: 0,
+          installed_plugins: 1,
+        })
+      }
+      if (url.endsWith('/v1/plugins')) {
+        await pluginsGate
+        return jsonRes({ plugins: [codex] })
+      }
+      if (url.endsWith('/v1/sessions')) return jsonRes({ sessions: [] })
+      if (url.includes('/v1/plugins/codex?probe_options=true')) {
+        return jsonRes({ plugin: codex, options: codex.options })
+      }
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl: fetchMock,
+    })
+
+    const syncPromise = store.connectAndSync({ silent: true })
+    store.openNewSessionDialog()
+    expect(store.getSnapshot().newSessionDialog.pluginId).toBe('')
+
+    releasePlugins()
+    await syncPromise
+    await Promise.resolve()
+    expect(store.getSnapshot().newSessionDialog.pluginId).toBe('codex')
+    store.dispose()
+  })
+
+  it('视窗客户端默认版本号直接取自 package.json 单一事实源', () => {
+    const store = createDeckStore()
+    expect(store.getSnapshot().health.clientVersion).toBe(packageJson.version)
     store.dispose()
   })
 })

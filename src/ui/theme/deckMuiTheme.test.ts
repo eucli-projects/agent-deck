@@ -28,6 +28,21 @@ describe('MUI v7 主题桥与语义令牌派生', () => {
     expect(theme.components?.MuiMenu?.defaultProps?.transitionDuration).toEqual(OVERLAY_TRANSITION_DURATION)
   })
 
+  it('DialogContent 覆盖 MUI 默认相邻标题零顶距规则，避免任意弹窗顶部浮动输入标签被裁切', () => {
+    const theme = createDeckMuiTheme(COLOR_THEME_BUILTIN_PRESETS[0])
+    const dialogContentRoot = theme.components?.MuiDialogContent?.styleOverrides?.root as
+      | Record<string, unknown>
+      | undefined
+    expect(dialogContentRoot).toBeTruthy()
+    const adjacentTitleRule = dialogContentRoot?.['.MuiDialogTitle-root + &'] as
+      | Record<string, unknown>
+      | undefined
+    expect(adjacentTitleRule).toBeTruthy()
+    const topPadding = Number(adjacentTitleRule?.paddingTop)
+    // Outlined InputLabel 收缩态上探 9px，顶距至少 >= 16px 才能确保零裁切并保留呼吸空间。
+    expect(topPadding).toBeGreaterThanOrEqual(16)
+  })
+
   it('富文本渲染全局样式全部引用 --deck-* 语义令牌，零硬编码十六进制色值与 --studio-* 残留', () => {
     const stylesJson = JSON.stringify(createDeckRenderGlobalStyles())
     expect(stylesJson).not.toMatch(/--studio-/)
