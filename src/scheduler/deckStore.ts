@@ -48,12 +48,15 @@ import {
   normalizePersistedScheduler,
   reconcileDesksWithSessions,
 } from './mappers'
+import { createWorkflowDeskController, type DeskSpaceController } from './deskSpaceController'
+import { createKeyOps, type KeyOpsController } from './keyOps'
 import { createPluginOps, type PluginOpsController } from './pluginOps'
 import {
   createSessionInteractionOps,
   type SessionInteractionController,
 } from './sessionInteractionOps'
 import { openSessionEventStream, type SessionEventStreamHandle } from './sseStream'
+import { createWorkflowOps, type WorkflowOpsController } from './workflowOps'
 import {
   DEFAULT_CLIENT_VERSION,
   buildDefaultOptionsMap,
@@ -67,12 +70,14 @@ import {
   type NewSessionDialogState,
 } from './storeTypes'
 import type {
+  CreateApiKeyParams,
   PersistedDesksState,
   PluginSummary,
   SchedulerConnectionConfig,
   SchedulerEvent,
   SessionDetail,
   UpdateSessionParams,
+  WorkflowInput,
 } from './types'
 
 export type { DeckStoreNotifyKind, DeckStoreOptions, DeckStoreSnapshot, NewSessionDialogState }
@@ -84,7 +89,10 @@ export class DeckStore {
   private readonly listeners = new Set<() => void>()
   private readonly streams = new Map<string, SessionEventStreamHandle>()
   private readonly pluginOps: PluginOpsController
+  private readonly keyOps: KeyOpsController
+  private readonly workflowOps: WorkflowOpsController
   private readonly interactionOps: SessionInteractionController
+  readonly workflowDesks: DeskSpaceController
   private readonly fetchImpl?: typeof fetch
   private readonly timeouts?: SchedulerTimeouts
   private readonly clientVersion: string
@@ -120,6 +128,26 @@ export class DeckStore {
       attachSessionStream: (sid, afterSeq) => this.attachSessionStream(sid, afterSeq),
       notify: (msg, kind) => this.notify(msg, kind),
     })
+
+    this.keyOps = createKeyOps({
+      getState: () => this.state,
+      setState: (updater) => this.setState(updater),
+      createClient: () => this.createClient(),
+      isDisposed: () => this.disposed,
+      notify: (msg, kind) => this.notify(msg, kind),
+    })
+
+    this.workflowOps = createWorkflowOps({
+      getState: () => this.state,
+      setState: (updater) => this.setState(updater),
+      createClient: () => this.createClient(),
+      fetchImpl: this.fetchImpl,
+      isDisposed: () => this.disposed,
+      notify: (msg, kind) => this.notify(msg, kind),
+      persistDesks: (desks) => this.commitDesksPersistence(desks),
+    })
+
+    this.workflowDesks = createWorkflowDeskController((updater) => this.mutateDesks(updater))
   }
 
   setCallbacks(callbacks: {
@@ -145,6 +173,7 @@ export class DeckStore {
     if (this.disposed) return
     this.disposed = true
     this.closeAllStreams()
+    this.workflowOps.closeAllStreams()
     this.pluginOps.stopAllPolling()
     this.listeners.clear()
   }
@@ -343,6 +372,7 @@ export class DeckStore {
   disconnect(): void {
     this.connectionGeneration += 1
     this.closeAllStreams()
+    this.workflowOps.closeAllStreams()
     this.pluginOps.stopAllPolling()
     this.setState((prev) => ({
       ...prev,
@@ -382,6 +412,7 @@ export class DeckStore {
       if (this.state.activeSessionId) {
         await this.ensureSessionLoadedAndStreaming(this.state.activeSessionId)
       }
+      void this.workflowOps.refreshWorkflows({ silent: true })
       return true
     } catch (error) {
       if (gen !== this.connectionGeneration || this.disposed) return false
@@ -461,6 +492,53 @@ export class DeckStore {
   installStorePlugin = (id: string, version?: string) => this.pluginOps.installStorePlugin(id, version)
   updateStorePlugin = (id: string, version?: string) => this.pluginOps.updateStorePlugin(id, version)
   cancelPluginOperation = (id: string) => this.pluginOps.cancelPluginOperation(id)
+
+  // ---- 多密钥与调度工作流委托 ----
+
+  refreshKeys = (options?: { silent?: boolean }) => this.keyOps.refreshKeys(options)
+  createKey = (params: CreateApiKeyParams) => this.keyOps.createKey(params)
+  revokeKey = (keyId: string) => this.keyOps.revokeKey(keyId)
+  dismissCreatedKeySecret = () => this.keyOps.dismissCreatedKeySecret()
+
+  refreshWorkflows = (options?: { silent?: boolean }) => this.workflowOps.refreshWorkflows(options)
+  selectWorkflow = (workflowId: string) => this.workflowOps.selectWorkflow(workflowId)
+  createWorkflow = (input: WorkflowInput) => this.workflowOps.createWorkflow(input)
+  replaceWorkflow = (workflowId: string, input: WorkflowInput) =>
+    this.workflowOps.replaceWorkflow(workflowId, input)
+  deleteWorkflow = (workflowId: string) => this.workflowOps.deleteWorkflow(workflowId)
+  validateWorkflow = (workflowId: string) => this.workflowOps.validateWorkflow(workflowId)
+  startWorkflowRun = (workflowId: string) => this.workflowOps.startWorkflowRun(workflowId)
+  refreshWorkflowRuns = (workflowId: string, options?: { silent?: boolean }) =>
+    this.workflowOps.refreshWorkflowRuns(workflowId, options)
+  selectWorkflowRun = (workflowId: string, runId: string) =>
+    this.workflowOps.selectWorkflowRun(workflowId, runId)
+  markWorkflowRunRead = (runId: string) => this.workflowOps.markWorkflowRunRead(runId)
+  dismissWorkflowUnread = (workflowId: string) => this.workflowOps.dismissWorkflowUnread(workflowId)
+  cancelWorkflowRun = (runId: string) => this.workflowOps.cancelWorkflowRun(runId)
+
+  async openSessionById(sessionId: string): Promise<boolean> {
+    if (!sessionId) return false
+    if (!this.state.sessionsById[sessionId]) {
+      try {
+        const detail = await this.createClient().getSession(sessionId)
+        if (this.disposed) return false
+        const timeline = createTimelineState(detail)
+        const nextDesks = applyAddSessionToActiveDesk(this.state.desks, sessionId)
+        this.setState((prev) => ({
+          ...prev,
+          sessionsById: { ...prev.sessionsById, [sessionId]: timeline },
+          sessionOrder: [sessionId, ...prev.sessionOrder.filter((id) => id !== sessionId)],
+          desks: nextDesks,
+        }))
+        this.commitDesksPersistence(nextDesks)
+      } catch (error) {
+        this.notify(storeErrorText(error, '打开关联会话失败'), 'error')
+        return false
+      }
+    }
+    await this.selectSession(sessionId)
+    return true
+  }
 
   // ---- 新建会话与会话生命周期 ----
 

@@ -8,20 +8,28 @@ import type {
   AnswerElicitationResponse,
   AnswerPermissionParams,
   AnswerPermissionResponse,
+  ApiKeyDetailResponse,
+  ApiKeyListResponse,
   CancelSessionResponse,
+  CancelWorkflowRunResponse,
+  CreateApiKeyParams,
+  CreateApiKeyResponse,
   CreateSessionParams,
   DeletePluginResponse,
   DeleteSessionResponse,
+  DeleteWorkflowResponse,
   ElicitationSubmission,
   EventsResponse,
   HealthResponse,
   InstallStateResponse,
+  PatchWorkflowRequest,
   PluginDetailResponse,
   PluginInstallResponse,
   PluginResponse,
   PluginsListResponse,
   PromptEnqueueResult,
   ResumeSessionParams,
+  RevokeApiKeyResponse,
   SchedulerErrorEnvelope,
   SendPromptParams,
   SessionDetail,
@@ -31,6 +39,12 @@ import type {
   SteerResult,
   StorePluginsResponse,
   UpdateSessionParams,
+  WorkflowInput,
+  WorkflowResponse,
+  WorkflowRunDetail,
+  WorkflowRunsListResponse,
+  WorkflowsListResponse,
+  WorkflowValidationReport,
 } from './types'
 
 export const SCHEDULER_HEALTH_TIMEOUT_MS = 8_000
@@ -55,13 +69,15 @@ export class SchedulerApiError extends Error {
   readonly status: number
   readonly code: string
   readonly rawMessage: string
+  readonly errors?: readonly unknown[]
 
-  constructor(args: { status: number; code: string; message: string }) {
+  constructor(args: { status: number; code: string; message: string; errors?: readonly unknown[] }) {
     super(args.message)
     this.name = 'SchedulerApiError'
     this.status = args.status
     this.code = args.code
     this.rawMessage = args.message
+    this.errors = args.errors
   }
 }
 
@@ -137,7 +153,9 @@ function createTimedAbortScope(
   }
 }
 
-function extractErrorEnvelope(payload: unknown): { code: string; message: string } | null {
+function extractErrorEnvelope(
+  payload: unknown,
+): { code: string; message: string; errors?: unknown[] } | null {
   if (!payload || typeof payload !== 'object') return null
   const env = payload as Partial<SchedulerErrorEnvelope>
   if (!env.error || typeof env.error !== 'object') return null
@@ -145,7 +163,8 @@ function extractErrorEnvelope(payload: unknown): { code: string; message: string
   const message =
     typeof env.error.message === 'string' && env.error.message.trim() ? env.error.message.trim() : ''
   if (!code && !message) return null
-  return { code: code || 'http_error', message: message || code }
+  const errors = Array.isArray(env.error.errors) ? env.error.errors : undefined
+  return { code: code || 'http_error', message: message || code, errors }
 }
 
 async function parseErrorResponse(response: Response): Promise<SchedulerApiError> {
@@ -165,6 +184,7 @@ async function parseErrorResponse(response: Response): Promise<SchedulerApiError
           status: response.status,
           code: envelope.code,
           message: envelope.message,
+          errors: envelope.errors,
         })
       }
     } catch {
@@ -292,6 +312,29 @@ export type SchedulerHttpClient = {
     options?: { afterSeq?: number; limit?: number; includeRaw?: boolean },
     signal?: AbortSignal,
   ) => Promise<EventsResponse>
+  listKeys: (signal?: AbortSignal) => Promise<ApiKeyListResponse>
+  createKey: (params: CreateApiKeyParams, signal?: AbortSignal) => Promise<CreateApiKeyResponse>
+  getKey: (keyId: string, signal?: AbortSignal) => Promise<ApiKeyDetailResponse>
+  revokeKey: (keyId: string, signal?: AbortSignal) => Promise<RevokeApiKeyResponse>
+  listWorkflows: (signal?: AbortSignal) => Promise<WorkflowsListResponse>
+  getWorkflow: (workflowId: string, signal?: AbortSignal) => Promise<WorkflowResponse>
+  createWorkflow: (input: WorkflowInput, signal?: AbortSignal) => Promise<WorkflowResponse>
+  replaceWorkflow: (
+    workflowId: string,
+    input: WorkflowInput,
+    signal?: AbortSignal,
+  ) => Promise<WorkflowResponse>
+  patchWorkflow: (
+    workflowId: string,
+    patch: PatchWorkflowRequest,
+    signal?: AbortSignal,
+  ) => Promise<WorkflowResponse>
+  deleteWorkflow: (workflowId: string, signal?: AbortSignal) => Promise<DeleteWorkflowResponse>
+  validateWorkflow: (workflowId: string, signal?: AbortSignal) => Promise<WorkflowValidationReport>
+  startWorkflowRun: (workflowId: string, signal?: AbortSignal) => Promise<WorkflowRunDetail>
+  listWorkflowRuns: (workflowId: string, signal?: AbortSignal) => Promise<WorkflowRunsListResponse>
+  getWorkflowRun: (runId: string, signal?: AbortSignal) => Promise<WorkflowRunDetail>
+  cancelWorkflowRun: (runId: string, signal?: AbortSignal) => Promise<CancelWorkflowRunResponse>
 }
 
 export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): SchedulerHttpClient {
@@ -598,6 +641,145 @@ export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): 
       return requestJson<EventsResponse>({
         method: 'GET',
         path: `/v1/sessions/${encodeSegment(sessionId)}/events${qs ? `?${qs}` : ''}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    listKeys(signal) {
+      return requestJson<ApiKeyListResponse>({
+        method: 'GET',
+        path: '/v1/keys',
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    createKey(params, signal) {
+      return requestJson<CreateApiKeyResponse>({
+        method: 'POST',
+        path: '/v1/keys',
+        jsonBody: params,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    getKey(keyId, signal) {
+      return requestJson<ApiKeyDetailResponse>({
+        method: 'GET',
+        path: `/v1/keys/${encodeSegment(keyId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    revokeKey(keyId, signal) {
+      return requestJson<RevokeApiKeyResponse>({
+        method: 'DELETE',
+        path: `/v1/keys/${encodeSegment(keyId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    listWorkflows(signal) {
+      return requestJson<WorkflowsListResponse>({
+        method: 'GET',
+        path: '/v1/workflows',
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    getWorkflow(workflowId, signal) {
+      return requestJson<WorkflowResponse>({
+        method: 'GET',
+        path: `/v1/workflows/${encodeSegment(workflowId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    createWorkflow(input, signal) {
+      return requestJson<WorkflowResponse>({
+        method: 'POST',
+        path: '/v1/workflows',
+        jsonBody: input,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    replaceWorkflow(workflowId, input, signal) {
+      return requestJson<WorkflowResponse>({
+        method: 'PUT',
+        path: `/v1/workflows/${encodeSegment(workflowId)}`,
+        jsonBody: input,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    patchWorkflow(workflowId, patch, signal) {
+      return requestJson<WorkflowResponse>({
+        method: 'PATCH',
+        path: `/v1/workflows/${encodeSegment(workflowId)}`,
+        jsonBody: patch,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    deleteWorkflow(workflowId, signal) {
+      return requestJson<DeleteWorkflowResponse>({
+        method: 'DELETE',
+        path: `/v1/workflows/${encodeSegment(workflowId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    validateWorkflow(workflowId, signal) {
+      return requestJson<WorkflowValidationReport>({
+        method: 'POST',
+        path: `/v1/workflows/${encodeSegment(workflowId)}/validate`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    startWorkflowRun(workflowId, signal) {
+      return requestJson<WorkflowRunDetail>({
+        method: 'POST',
+        path: `/v1/workflows/${encodeSegment(workflowId)}/runs`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    listWorkflowRuns(workflowId, signal) {
+      return requestJson<WorkflowRunsListResponse>({
+        method: 'GET',
+        path: `/v1/workflows/${encodeSegment(workflowId)}/runs`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    getWorkflowRun(runId, signal) {
+      return requestJson<WorkflowRunDetail>({
+        method: 'GET',
+        path: `/v1/workflow-runs/${encodeSegment(runId)}`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    cancelWorkflowRun(runId, signal) {
+      return requestJson<CancelWorkflowRunResponse>({
+        method: 'POST',
+        path: `/v1/workflow-runs/${encodeSegment(runId)}/cancel`,
         timeoutMs: controlTimeoutMs,
         signal,
       })

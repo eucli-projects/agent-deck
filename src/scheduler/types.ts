@@ -14,6 +14,7 @@ export type SchedulerErrorEnvelope = {
   error: {
     code: string
     message: string
+    errors?: unknown[]
   }
 }
 
@@ -570,10 +571,18 @@ export type StorePluginsResponse = {
 }
 
 // 视窗本地持久化偏好（存于 Go 侧车 settings.json 的 desks 可选字段）
+export type DeskSpaceCollection = {
+  activeDeskId: string
+  spaces: DeckDeskSpaces
+}
+
 export type PersistedDesksState = {
   activeDeskId: string
   spaces: DeckDeskSpaces
+  workflowSpaces: DeskSpaceCollection
   sidebarOpen: boolean
   sidebarWidth: number
   settingsNavOrder: string[]
 }
+
+export * from './workflowTypes'

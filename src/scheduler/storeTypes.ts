@@ -15,12 +15,18 @@ import {
 } from './mappers'
 import {
   DEFAULT_SCHEDULER_URL,
+  type ApiKeyRecord,
   type OptionDescriptor,
   type PermissionPolicy,
   type PersistedDesksState,
   type PluginSummary,
   type SchedulerConnectionConfig,
+  type WorkflowDefinition,
+  type WorkflowRunDetail,
+  type WorkflowRunRecord,
+  type WorkflowValidationReport,
 } from './types'
+import type { WorkflowNodeLiveOutput } from './workflowEventReducer'
 
 export type NewSessionDialogState = {
   open: boolean
@@ -65,6 +71,26 @@ export type DeckStoreSnapshot = {
   submittingPermissions: Record<string, string>
   submittingElicitations: ReadonlySet<string>
   newSessionDialog: NewSessionDialogState
+  apiKeys: ApiKeyRecord[]
+  apiKeysLoading: boolean
+  apiKeysError: string
+  apiKeyCreating: boolean
+  revokingKeyId: string
+  latestCreatedKey: { key: string; record: ApiKeyRecord } | null
+  workflows: WorkflowDefinition[]
+  workflowsLoading: boolean
+  workflowsError: string
+  selectedWorkflowId: string
+  workflowSaving: boolean
+  workflowValidating: boolean
+  validationByWorkflowId: Record<string, WorkflowValidationReport>
+  runsByWorkflowId: Record<string, WorkflowRunRecord[]>
+  runDetailsById: Record<string, WorkflowRunDetail>
+  liveNodeOutputByRunId: Record<string, Record<string, WorkflowNodeLiveOutput>>
+  activeRunIdByWorkflowId: Record<string, string>
+  unreadWorkflowRunIds: ReadonlySet<string>
+  startingRunWorkflowId: string
+  cancellingRunId: string
   imageViewer: { open: boolean; items: ImageViewerItem[]; index: number }
   mermaidViewer: { open: boolean; items: MermaidViewerItem[]; index: number }
 }
@@ -144,6 +170,26 @@ export function createInitialDeckSnapshot(options: DeckStoreOptions): DeckStoreS
     submittingPermissions: {},
     submittingElicitations: new Set<string>(),
     newSessionDialog: defaultNewSessionDialog(),
+    apiKeys: [],
+    apiKeysLoading: false,
+    apiKeysError: '',
+    apiKeyCreating: false,
+    revokingKeyId: '',
+    latestCreatedKey: null,
+    workflows: [],
+    workflowsLoading: false,
+    workflowsError: '',
+    selectedWorkflowId: '',
+    workflowSaving: false,
+    workflowValidating: false,
+    validationByWorkflowId: {},
+    runsByWorkflowId: {},
+    runDetailsById: {},
+    liveNodeOutputByRunId: {},
+    activeRunIdByWorkflowId: {},
+    unreadWorkflowRunIds: new Set<string>(),
+    startingRunWorkflowId: '',
+    cancellingRunId: '',
     imageViewer: { open: false, items: [], index: 0 },
     mermaidViewer: { open: false, items: [], index: 0 },
   }
