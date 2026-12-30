@@ -162,6 +162,66 @@ describe('Wave 2C 设置壳、动态配置表单、调度连接面板与插件�
     expect(nextObj).toEqual({ endpoint: 'a', nested: { flag: true } })
   })
 
+  it('ConfigFieldsForm 默认以密码掩码渲染 boxApiKey 等敏感凭据字段，并支持点击显隐切换', () => {
+    const onSetValue = vi.fn()
+    const onRemoveValue = vi.fn()
+    const schema = {
+      type: 'object',
+      properties: {
+        boxApiKey: { type: 'string', title: 'Box API Key' },
+        access_token: { type: 'string', title: '访问令牌' },
+        clientSecret: { type: 'string', title: '客户端密钥' },
+        proxyPassword: { type: 'string', title: '代理密码' },
+        endpoint: { type: 'string', title: '服务地址' },
+        maxTokens: { type: 'string', title: '最大 Token 上限' },
+      },
+    }
+
+    renderInTheme(
+      <ConfigFieldsForm
+        schema={schema}
+        draftConfig={{
+          boxApiKey: 'sk-box-live-secret',
+          access_token: 'tok-123',
+          clientSecret: 'sec-456',
+          proxyPassword: 'pwd-789',
+          endpoint: 'http://127.0.0.1:8080',
+          maxTokens: '4096',
+        }}
+        onSetValue={onSetValue}
+        onRemoveValue={onRemoveValue}
+      />,
+    )
+
+    const apiKeyInput = host!.querySelector('input[aria-label="Box API Key"]') as HTMLInputElement
+    const tokenInput = host!.querySelector('input[aria-label="访问令牌"]') as HTMLInputElement
+    const secretInput = host!.querySelector('input[aria-label="客户端密钥"]') as HTMLInputElement
+    const pwdInput = host!.querySelector('input[aria-label="代理密码"]') as HTMLInputElement
+    const endpointInput = host!.querySelector('input[aria-label="服务地址"]') as HTMLInputElement
+    const maxTokensInput = host!.querySelector('input[aria-label="最大 Token 上限"]') as HTMLInputElement
+
+    expect(apiKeyInput.type).toBe('password')
+    expect(tokenInput.type).toBe('password')
+    expect(secretInput.type).toBe('password')
+    expect(pwdInput.type).toBe('password')
+    expect(endpointInput.type).toBe('text')
+    expect(maxTokensInput.type).toBe('text')
+
+    const revealBtn = host!.querySelector('button[aria-label="显示 Box API Key"]') as HTMLButtonElement
+    expect(revealBtn).toBeTruthy()
+    act(() => {
+      revealBtn.click()
+    })
+    expect(apiKeyInput.type).toBe('text')
+
+    const hideBtn = host!.querySelector('button[aria-label="隐藏 Box API Key"]') as HTMLButtonElement
+    expect(hideBtn).toBeTruthy()
+    act(() => {
+      hideBtn.click()
+    })
+    expect(apiKeyInput.type).toBe('password')
+  })
+
   it('SchedulerConnectionPanel 支持地址/密钥编辑保存、密钥显隐、测试连接与断开确认', () => {
     const onSave = vi.fn()
     const onTest = vi.fn()

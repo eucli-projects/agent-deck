@@ -72,6 +72,7 @@ import type {
   SchedulerConnectionConfig,
   SchedulerEvent,
   SessionDetail,
+  UpdateSessionParams,
 } from './types'
 
 export type { DeckStoreNotifyKind, DeckStoreOptions, DeckStoreSnapshot, NewSessionDialogState }
@@ -728,6 +729,41 @@ export class DeckStore {
       this.notify('已恢复历史会话', 'success')
     } catch (error) {
       this.notify(storeErrorText(error, '恢复会话失败'), 'error')
+    }
+  }
+
+  async updateSessionConfig(sessionId: string, patch: UpdateSessionParams): Promise<boolean> {
+    if (!sessionId || !this.state.sessionsById[sessionId]) return false
+    this.setState((prev) => ({
+      ...prev,
+      updatingSessionIds: new Set([...prev.updatingSessionIds, sessionId]),
+    }))
+    try {
+      const detail = await this.createClient().updateSession(sessionId, patch)
+      if (this.disposed) return false
+      this.setState((prev) => {
+        const existing = prev.sessionsById[sessionId]
+        const nextUpdating = new Set(prev.updatingSessionIds)
+        nextUpdating.delete(sessionId)
+        return {
+          ...prev,
+          updatingSessionIds: nextUpdating,
+          sessionsById: existing
+            ? { ...prev.sessionsById, [sessionId]: syncTimelineDetail(existing, detail) }
+            : prev.sessionsById,
+        }
+      })
+      this.notify('已更新会话运行配置', 'success')
+      return true
+    } catch (error) {
+      if (this.disposed) return false
+      this.setState((prev) => {
+        const nextUpdating = new Set(prev.updatingSessionIds)
+        nextUpdating.delete(sessionId)
+        return { ...prev, updatingSessionIds: nextUpdating }
+      })
+      this.notify(storeErrorText(error, '更新会话配置失败'), 'error')
+      return false
     }
   }
 

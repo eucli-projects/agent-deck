@@ -37,6 +37,7 @@ describe('scheduler httpClient', () => {
       ['/v1/sessions/s1/permissions/perm-1', { answered: true, request_id: 'perm-1' }],
       ['/v1/sessions/s1/elicitations/elic-1', { answered: true, request_id: 'elic-1', status: 'submitted' }],
       ['/v1/sessions/s1/events?after_seq=5&limit=100', { events: [] }],
+      ['/v1/sessions/s1', { record: { id: 's1', permission_policy: 'auto_approve_reads', options: { effort: 'medium' } }, snapshot: {}, queued_prompts: 0 }],
       ['/v1/sessions', { record: { id: 's1' }, snapshot: {}, queued_prompts: 0 }, 201],
     ]
     const fetchMock: typeof fetch = vi.fn(async (input, init) => {
@@ -78,15 +79,27 @@ describe('scheduler httpClient', () => {
     await client.answerPermission('s1', 'perm-1', { allow: true, option_id: 'allow_once' })
     await client.answerElicitation('s1', 'elic-1', { status: 'submitted', answers: { env: 'prod' } })
     await client.listEvents('s1', { afterSeq: 5, limit: 100 })
+    const updated = await client.updateSession('s1', {
+      permission_policy: 'auto_approve_reads',
+      options: { effort: 'medium' },
+    })
+    expect(updated.record.permission_policy).toBe('auto_approve_reads')
+    expect(updated.record.options).toEqual({ effort: 'medium' })
 
     // 验证所有 /v1/* 请求都使用 Bearer 头，且绝不把密钥放到查询串里
     const v1Calls = calls.slice(1)
-    expect(v1Calls.length).toBe(13)
+    expect(v1Calls.length).toBe(14)
     for (const call of v1Calls) {
       expect(call.headers.Authorization).toBe('Bearer secret-bearer-key')
       expect(call.url).not.toContain('secret-bearer-key')
       expect(call.url).not.toContain('token=')
     }
+    const patchCall = v1Calls.find((c) => c.method === 'PATCH' && c.url.endsWith('/v1/sessions/s1'))
+    expect(patchCall).toBeTruthy()
+    expect(JSON.parse(String(patchCall?.body))).toEqual({
+      permission_policy: 'auto_approve_reads',
+      options: { effort: 'medium' },
+    })
     const zipCall = v1Calls.find((c) => c.url.endsWith('/v1/plugins/import'))
     expect(zipCall?.headers['Content-Type']).toBe('application/zip')
   })

@@ -25,13 +25,7 @@ import type { NewSessionDialogState } from '../scheduler/storeTypes'
 import type { OptionDescriptor, PermissionPolicy, PluginSummary } from '../scheduler/types'
 import { DependableDialog } from '../ui/components/DependableOverlay'
 import { SettingsPill, SettingsSection } from '../ui/settings/SettingsSurfaces'
-
-const PERMISSION_POLICY_OPTIONS: Array<{ value: PermissionPolicy; label: string; hint: string }> = [
-  { value: 'manual', label: '手动逐项审批', hint: '危险工具与变更操作均弹卡确认' },
-  { value: 'auto_approve_reads', label: '自动放行只读', hint: '只读操作自动放行，写入与执行需审批' },
-  { value: 'auto_approve', label: '全部自动放行', hint: '信任当前工作区，自动允许全部权限请求' },
-  { value: 'auto_deny', label: '全部自动拒绝', hint: '严格只读沙箱，自动拒绝任何需权限操作' },
-]
+import { PERMISSION_POLICY_OPTIONS } from './SessionHotControls'
 
 export type NewSessionDialogProps = {
   state: NewSessionDialogState

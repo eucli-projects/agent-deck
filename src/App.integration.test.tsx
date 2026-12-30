@@ -45,6 +45,7 @@ type MockSchedulerHarness = {
     authHeaders: string[]
     urls: string[]
     createdSession?: unknown
+    sessionPatches: unknown[]
     prompts: unknown[]
     steers: unknown[]
     cancellations: string[]
@@ -62,6 +63,7 @@ function createMockSchedulerServer(expectedKey: string): MockSchedulerHarness {
   const recorded: MockSchedulerHarness['recorded'] = {
     authHeaders: [],
     urls: [],
+    sessionPatches: [],
     prompts: [],
     steers: [],
     cancellations: [],
@@ -250,6 +252,35 @@ function createMockSchedulerServer(expectedKey: string): MockSchedulerHarness {
         }
         sessions = [created]
         return jsonRes(created, 201)
+      },
+    },
+    {
+      match: (m, p) => m === 'PATCH' && p === '/v1/sessions/sess-e2e-1',
+      handle: (_p, body) => {
+        recorded.sessionPatches.push(body)
+        const req = (body ?? {}) as {
+          permission_policy?: SessionDetail['record']['permission_policy']
+          options?: Record<string, unknown>
+        }
+        sessions = sessions.map((s) => {
+          if (s.record.id !== 'sess-e2e-1') return s
+          const nextOptions = { ...s.record.options, ...(req.options ?? {}) }
+          return {
+            ...s,
+            record: {
+              ...s.record,
+              permission_policy: req.permission_policy ?? s.record.permission_policy,
+              options: nextOptions,
+            },
+            snapshot: {
+              ...s.snapshot,
+              options: s.snapshot.options?.map((o) =>
+                o.id in nextOptions ? { ...o, current_value: nextOptions[o.id] } : o,
+              ),
+            },
+          }
+        })
+        return jsonRes(sessions[0])
       },
     },
     {
@@ -574,6 +605,33 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
       cwd: '/workspace/agent-deck',
       options: { model: 'gpt-5' },
     })
+
+    // 4.5 在对话底栏热切换权限策略与模型选项，校验 PATCH 请求与胶囊实时更新
+    const policyHotBtn = host!.querySelector('[data-hot-control="permission-policy"]') as HTMLButtonElement
+    expect(policyHotBtn.textContent).toContain('手动审批')
+    act(() => {
+      policyHotBtn.click()
+    })
+    act(() => {
+      ;(document.body.querySelector('[data-policy-option="auto_approve_reads"]') as HTMLElement).click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-hot-control="permission-policy"]')?.textContent).toContain('放行只读')
+
+    const modelHotBtn = host!.querySelector('[data-hot-option-id="model"]') as HTMLButtonElement
+    expect(modelHotBtn.textContent).toContain('GPT-5')
+    act(() => {
+      modelHotBtn.click()
+    })
+    act(() => {
+      ;(document.body.querySelector('[data-option-id="model"][data-option-choice-value="o3"]') as HTMLElement).click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-hot-option-id="model"]')?.textContent).toContain('o3')
+    expect(mockServer.recorded.sessionPatches).toEqual([
+      { permission_policy: 'auto_approve_reads' },
+      { options: { model: 'o3' } },
+    ])
 
     // 5. 发送消息并推送真实流式 SSE 事件（思考 + Markdown 富文本 + 工具调用）
     const composerTextarea = host!.querySelector('[data-area="chat-composer"] textarea') as HTMLTextAreaElement

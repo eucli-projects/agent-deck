@@ -29,6 +29,7 @@ import {
 import type {
   PendingElicitationInfo,
   PendingPermissionInfo,
+  PermissionPolicy,
   SchedulerEvent,
   SessionDetail,
   SessionState,
@@ -85,10 +86,12 @@ export function syncTimelineDetail(
     ? state.messages
     : appendBootstrapPendingBlocks(detail, state.messages)
   const lastSeq = Math.max(state.lastSeq, detail.snapshot.last_seq ?? 0)
+  const nextOptions =
+    detail.snapshot.options !== undefined ? [...detail.snapshot.options] : state.snapshot.options
   return {
     ...state,
     record: detail.record,
-    snapshot: { ...state.snapshot, ...detail.snapshot, last_seq: lastSeq },
+    snapshot: { ...state.snapshot, ...detail.snapshot, options: nextOptions, last_seq: lastSeq },
     queuedPrompts: detail.queued_prompts,
     lastSeq,
     messages: nextMessages,
@@ -634,6 +637,52 @@ function handleUsageEvent(
   return { ...state, snapshot: { ...state.snapshot, usage }, messages }
 }
 
+const VALID_PERMISSION_POLICIES: ReadonlySet<string> = new Set<PermissionPolicy>([
+  'manual',
+  'auto_approve',
+  'auto_approve_reads',
+  'auto_deny',
+])
+
+function handleConfigChanged(
+  state: SessionTimelineState,
+  event: Extract<SchedulerEvent, { type: 'config.changed' }>,
+): SessionTimelineState {
+  if (event.option === 'permission_policy') {
+    if (!VALID_PERMISSION_POLICIES.has(event.value)) return state
+    return {
+      ...state,
+      record: { ...state.record, permission_policy: event.value as PermissionPolicy },
+    }
+  }
+  const nextRecordOptions = { ...state.record.options, [event.option]: event.value }
+  const nextDescriptors = state.snapshot.options?.map((opt) =>
+    opt.id === event.option ? { ...opt, current_value: event.value } : opt,
+  )
+  return {
+    ...state,
+    record: { ...state.record, options: nextRecordOptions },
+    snapshot: nextDescriptors ? { ...state.snapshot, options: nextDescriptors } : state.snapshot,
+  }
+}
+
+function handleOptionsUpdated(
+  state: SessionTimelineState,
+  event: Extract<SchedulerEvent, { type: 'options.updated' }>,
+): SessionTimelineState {
+  const nextRecordOptions = { ...state.record.options }
+  for (const opt of event.options) {
+    if (opt.current_value !== undefined && opt.current_value !== null) {
+      nextRecordOptions[opt.id] = opt.current_value
+    }
+  }
+  return {
+    ...state,
+    record: { ...state.record, options: nextRecordOptions },
+    snapshot: { ...state.snapshot, options: event.options },
+  }
+}
+
 function handleSessionStopped(
   state: SessionTimelineState,
   event: Extract<SchedulerEvent, { type: 'session.stopped' }>,
@@ -697,8 +746,8 @@ const EVENT_HANDLERS: EventHandlerMap = {
   'elicitation.pending': handleElicitationPending,
   'elicitation.resolved': handleElicitationResolved,
   usage: handleUsageEvent,
-  'config.changed': (state) => state,
-  'options.updated': (state, event) => ({ ...state, snapshot: { ...state.snapshot, options: event.options } }),
+  'config.changed': handleConfigChanged,
+  'options.updated': handleOptionsUpdated,
   'turn.finished': handleTurnFinished,
   'turn.failed': handleTurnFailed,
   'session.notice': (state, event) => ({

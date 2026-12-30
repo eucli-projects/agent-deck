@@ -180,9 +180,10 @@ function ComposerToolbarRow(props: {
         data-area="composer-toolbar"
         sx={{
           display: 'flex',
-          alignItems: 'flex-end',
-          alignContent: 'space-between',
-          gap: 0.5,
+          alignItems: 'center',
+          alignContent: 'flex-end',
+          gap: 0.65,
+          rowGap: 0.65,
           flexWrap: 'wrap',
           flex: 1,
           minWidth: 0,
