@@ -1,12 +1,14 @@
 // 声明式 DAG 调度任务操作协调器：封装工作流增删改查、全量预检、运行启动/中止与实时 SSE 监控流。
 
 import {
+  activeWorkflowDeskItemIds,
+  applyPruneWorkflowDesks,
   collectionAddItemToActiveDesk,
+  collectionRemoveItemFromActiveDesk,
   collectionRemoveItemFromAllDesks,
   withWorkflowCollection,
 } from './deskActions'
 import { SchedulerApiError, type SchedulerHttpClient } from './httpClient'
-import { reconcileWorkflowDesksWithIds } from './mappers'
 import {
   storeErrorText,
   type DeckStoreNotifyKind,
@@ -44,6 +46,10 @@ export type WorkflowOpsController = {
   closeAllStreams: () => void
   refreshWorkflows: (options?: { silent?: boolean }) => Promise<void>
   selectWorkflow: (workflowId: string) => Promise<void>
+  openWorkflowFromLibrary: (workflowId: string) => Promise<void>
+  pinWorkflowToActiveDesk: (workflowId: string) => void
+  closeWorkflowFromActiveDesk: (workflowId: string) => void
+  reconcileSelectionToActiveDesk: () => void
   createWorkflow: (input: WorkflowInput) => Promise<WorkflowDefinition | null>
   replaceWorkflow: (workflowId: string, input: WorkflowInput) => Promise<WorkflowDefinition | null>
   deleteWorkflow: (workflowId: string) => Promise<boolean>
@@ -215,16 +221,17 @@ export function createWorkflowOps(host: WorkflowOpsHost): WorkflowOpsController 
       const res = await host.createClient().listWorkflows()
       if (host.isDisposed()) return
       let nextSelected = ''
+      let desksChanged = false
       let nextDesks = host.getState().desks
+      const validIds = new Set(res.workflows.map((w) => w.id))
       host.setState((prev) => {
+        nextDesks = applyPruneWorkflowDesks(prev.desks, validIds)
+        desksChanged = nextDesks !== prev.desks
+        const activeDeskIds = activeWorkflowDeskItemIds(nextDesks)
         nextSelected =
-          prev.selectedWorkflowId && res.workflows.some((w) => w.id === prev.selectedWorkflowId)
+          prev.selectedWorkflowId && validIds.has(prev.selectedWorkflowId)
             ? prev.selectedWorkflowId
-            : (res.workflows[0]?.id ?? '')
-        nextDesks = reconcileWorkflowDesksWithIds(
-          prev.desks,
-          res.workflows.map((w) => w.id),
-        )
+            : (activeDeskIds[0] ?? '')
         return {
           ...prev,
           workflows: res.workflows,
@@ -234,6 +241,7 @@ export function createWorkflowOps(host: WorkflowOpsHost): WorkflowOpsController 
           workflowsError: '',
         }
       })
+      if (desksChanged) host.persistDesks?.(nextDesks)
       if (nextSelected) {
         await refreshWorkflowRuns(nextSelected, { silent: true })
       }
@@ -255,6 +263,83 @@ export function createWorkflowOps(host: WorkflowOpsHost): WorkflowOpsController 
         prev.selectedWorkflowId === workflowId ? prev : { ...prev, selectedWorkflowId: workflowId },
       )
       await refreshWorkflowRuns(workflowId, { silent: true })
+    },
+
+    async openWorkflowFromLibrary(workflowId: string): Promise<void> {
+      if (!workflowId) return
+      let updatedDesks = host.getState().desks
+      let desksChanged = false
+      host.setState((prev) => {
+        updatedDesks = withWorkflowCollection(prev.desks, (c) =>
+          collectionAddItemToActiveDesk(c, workflowId),
+        )
+        desksChanged = updatedDesks !== prev.desks
+        return {
+          ...prev,
+          desks: updatedDesks,
+          selectedWorkflowId: workflowId,
+        }
+      })
+      if (desksChanged) host.persistDesks?.(updatedDesks)
+      await refreshWorkflowRuns(workflowId, { silent: true })
+    },
+
+    pinWorkflowToActiveDesk(workflowId: string): void {
+      if (!workflowId) return
+      let updatedDesks = host.getState().desks
+      let desksChanged = false
+      host.setState((prev) => {
+        updatedDesks = withWorkflowCollection(prev.desks, (c) =>
+          collectionAddItemToActiveDesk(c, workflowId),
+        )
+        desksChanged = updatedDesks !== prev.desks
+        return desksChanged ? { ...prev, desks: updatedDesks } : prev
+      })
+      if (desksChanged) {
+        host.persistDesks?.(updatedDesks)
+        host.notify('已添加到当前工作桌面', 'success')
+      }
+    },
+
+    closeWorkflowFromActiveDesk(workflowId: string): void {
+      if (!workflowId) return
+      let updatedDesks = host.getState().desks
+      let desksChanged = false
+      let fallbackWorkflowId = ''
+      host.setState((prev) => {
+        updatedDesks = withWorkflowCollection(prev.desks, (c) =>
+          collectionRemoveItemFromActiveDesk(c, workflowId),
+        )
+        desksChanged = updatedDesks !== prev.desks
+        const remainingIds = activeWorkflowDeskItemIds(updatedDesks)
+        const nextSelected =
+          prev.selectedWorkflowId === workflowId
+            ? (remainingIds[0] ?? '')
+            : prev.selectedWorkflowId
+        if (nextSelected && nextSelected !== prev.selectedWorkflowId) {
+          fallbackWorkflowId = nextSelected
+        }
+        return {
+          ...prev,
+          desks: updatedDesks,
+          selectedWorkflowId: nextSelected,
+        }
+      })
+      if (desksChanged) host.persistDesks?.(updatedDesks)
+      if (fallbackWorkflowId) void refreshWorkflowRuns(fallbackWorkflowId, { silent: true })
+    },
+
+    reconcileSelectionToActiveDesk(): void {
+      let fallbackWorkflowId = ''
+      host.setState((prev) => {
+        if (!prev.selectedWorkflowId) return prev
+        const activeIds = activeWorkflowDeskItemIds(prev.desks)
+        if (activeIds.includes(prev.selectedWorkflowId)) return prev
+        const nextSelected = activeIds[0] ?? ''
+        fallbackWorkflowId = nextSelected
+        return { ...prev, selectedWorkflowId: nextSelected }
+      })
+      if (fallbackWorkflowId) void refreshWorkflowRuns(fallbackWorkflowId, { silent: true })
     },
 
     async createWorkflow(input: WorkflowInput): Promise<WorkflowDefinition | null> {
@@ -320,17 +405,22 @@ export function createWorkflowOps(host: WorkflowOpsHost): WorkflowOpsController 
         const oldRuns = host.getState().runsByWorkflowId[workflowId] ?? []
         for (const run of oldRuns) closeStream(run.id)
         let updatedDesks = host.getState().desks
+        let fallbackWorkflowId = ''
         host.setState((prev) => {
           const remaining = prev.workflows.filter((w) => w.id !== workflowId)
+          updatedDesks = withWorkflowCollection(prev.desks, (c) =>
+            collectionRemoveItemFromAllDesks(c, workflowId),
+          )
+          const activeIds = activeWorkflowDeskItemIds(updatedDesks)
           const nextSelected =
-            prev.selectedWorkflowId === workflowId ? (remaining[0]?.id ?? '') : prev.selectedWorkflowId
+            prev.selectedWorkflowId === workflowId ? (activeIds[0] ?? '') : prev.selectedWorkflowId
+          if (nextSelected && nextSelected !== prev.selectedWorkflowId) {
+            fallbackWorkflowId = nextSelected
+          }
           const nextRuns = { ...prev.runsByWorkflowId }
           delete nextRuns[workflowId]
           const nextValidation = { ...prev.validationByWorkflowId }
           delete nextValidation[workflowId]
-          updatedDesks = withWorkflowCollection(prev.desks, (c) =>
-            collectionRemoveItemFromAllDesks(c, workflowId),
-          )
           return {
             ...prev,
             workflows: remaining,
@@ -341,6 +431,7 @@ export function createWorkflowOps(host: WorkflowOpsHost): WorkflowOpsController 
           }
         })
         host.persistDesks?.(updatedDesks)
+        if (fallbackWorkflowId) void refreshWorkflowRuns(fallbackWorkflowId, { silent: true })
         host.notify('已删除调度任务', 'success')
         return true
       } catch (error) {

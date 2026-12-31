@@ -55,6 +55,8 @@ const MAIN_SIDEBAR_TABS: readonly SidebarTabItem<WorkspaceMainMode>[] = [
 export type AgentDeckWorkspaceProps<TSettingsTab extends string = string> = {
   page: DeckTopBarPage
   mainMode?: WorkspaceMainMode
+  sidebarTab?: WorkspaceMainMode
+  onChangeSidebarTab?: (tab: WorkspaceMainMode) => void
   onChangeMainMode?: (mode: WorkspaceMainMode) => void
   topBar: Omit<DeckTopBarProps, 'page' | 'height' | 'topbarOpacity' | 'topbarBlur'>
   topbarHeight?: number
@@ -111,9 +113,8 @@ function resolveChatClearances(args: {
 }
 
 function WorkspaceSidebarSlot(props: {
-  isWorkflows: boolean
-  mainMode: WorkspaceMainMode
-  onChangeMainMode?: (mode: WorkspaceMainMode) => void
+  sidebarTab: WorkspaceMainMode
+  onChangeSidebarTab?: (tab: WorkspaceMainMode) => void
   sidebar: DeskSidebarPanelProps | null
   workflowSidebar?: React.ReactNode
   sidebarOpen: boolean
@@ -127,9 +128,8 @@ function WorkspaceSidebarSlot(props: {
   topbarBlur: number
 }) {
   const {
-    isWorkflows,
-    mainMode,
-    onChangeMainMode,
+    sidebarTab,
+    onChangeSidebarTab,
     sidebar,
     workflowSidebar,
     sidebarOpen,
@@ -143,27 +143,28 @@ function WorkspaceSidebarSlot(props: {
     topbarBlur,
   } = props
   if (!sidebarOpen || (!sidebar && !workflowSidebar)) return null
-  const showModeTabs = Boolean(onChangeMainMode && workflowSidebar)
+  const isWorkflowSidebar = sidebarTab === 'workflows' && Boolean(workflowSidebar)
+  const showSidebarTabs = Boolean(onChangeSidebarTab && workflowSidebar)
   const header = (
     <>
-      {showModeTabs ? (
+      {showSidebarTabs ? (
         <Box sx={{ px: 1, pt: 1, pb: 0.25, flexShrink: 0 }} data-testid="workspace-mode-tabs">
           <SidebarTabsHeader
-            ariaLabel="工作区视图切换"
+            ariaLabel="工作桌面标签栏切换"
             tabs={MAIN_SIDEBAR_TABS}
-            value={mainMode}
-            onChange={onChangeMainMode!}
+            value={sidebarTab}
+            onChange={onChangeSidebarTab!}
             variant="pill"
           />
         </Box>
       ) : null}
-      {isWorkflows ? workflowSidebarHeader : sidebarHeader}
+      {isWorkflowSidebar ? workflowSidebarHeader : sidebarHeader}
     </>
   )
   return (
     <SidebarFrame
       sidebarId="left"
-      ariaLabel={isWorkflows ? '调度任务侧边栏' : '会话工作桌面'}
+      ariaLabel={isWorkflowSidebar ? '调度任务工作桌面' : '会话工作桌面'}
       side="left"
       width={sidebarWidth}
       resizing={sidebarResizing}
@@ -173,7 +174,7 @@ function WorkspaceSidebarSlot(props: {
       topbarBlur={topbarBlur}
       header={header}
     >
-      {isWorkflows ? workflowSidebar : sidebar ? <DeskSidebarPanel {...sidebar} /> : null}
+      {isWorkflowSidebar ? workflowSidebar : sidebar ? <DeskSidebarPanel {...sidebar} /> : null}
     </SidebarFrame>
   )
 }
@@ -181,7 +182,8 @@ function WorkspaceSidebarSlot(props: {
 function WorkspaceChatPane(props: {
   hidden: boolean
   mainMode: WorkspaceMainMode
-  onChangeMainMode?: (mode: WorkspaceMainMode) => void
+  sidebarTab: WorkspaceMainMode
+  onChangeSidebarTab?: (tab: WorkspaceMainMode) => void
   sidebar: DeskSidebarPanelProps | null
   workflowSidebar?: React.ReactNode
   workflowWorkbench?: React.ReactNode
@@ -197,9 +199,9 @@ function WorkspaceChatPane(props: {
   chatList: ChatMessageListProps
   composer: ChatComposerProps | null
 }) {
-  const { hidden, mainMode, workflowWorkbench, topbarHeight, chatList, composer } = props
-  const isWorkflows = mainMode === 'workflows' && Boolean(workflowWorkbench)
-  const hasComposer = Boolean(composer) && !isWorkflows
+  const { hidden, mainMode, sidebarTab, workflowWorkbench, topbarHeight, chatList, composer } = props
+  const isWorkflowMain = mainMode === 'workflows' && Boolean(workflowWorkbench)
+  const hasComposer = Boolean(composer) && !isWorkflowMain
   const { nodeRef: composerHostRef, height: measuredComposerHeight } = useMeasuredElementHeight(hasComposer)
   const {
     effectiveComposerHeight,
@@ -238,9 +240,8 @@ function WorkspaceChatPane(props: {
       }}
     >
       <WorkspaceSidebarSlot
-        isWorkflows={isWorkflows}
-        mainMode={mainMode}
-        onChangeMainMode={props.onChangeMainMode}
+        sidebarTab={sidebarTab}
+        onChangeSidebarTab={props.onChangeSidebarTab}
         sidebar={props.sidebar}
         workflowSidebar={props.workflowSidebar}
         sidebarOpen={props.sidebarOpen}
@@ -268,13 +269,13 @@ function WorkspaceChatPane(props: {
         <Box
           component="main"
           data-area="chat-main"
-          aria-hidden={isWorkflows ? true : undefined}
+          aria-hidden={isWorkflowMain ? true : undefined}
           sx={{
             position: 'relative',
             flex: 1,
             minWidth: 0,
             minHeight: 0,
-            display: isWorkflows ? 'none' : 'flex',
+            display: isWorkflowMain ? 'none' : 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
           }}
@@ -316,13 +317,13 @@ function WorkspaceChatPane(props: {
         {workflowWorkbench ? (
           <Box
             data-area="workflow-main-host"
-            aria-hidden={isWorkflows ? undefined : true}
+            aria-hidden={isWorkflowMain ? undefined : true}
             sx={{
               position: 'relative',
               flex: 1,
               minWidth: 0,
               minHeight: 0,
-              display: isWorkflows ? 'flex' : 'none',
+              display: isWorkflowMain ? 'flex' : 'none',
               flexDirection: 'column',
               overflow: 'hidden',
             }}
@@ -439,7 +440,8 @@ export function AgentDeckWorkspace<TSettingsTab extends string = string>(
       <WorkspaceChatPane
         hidden={isSettings}
         mainMode={opts.mainMode ?? (opts.page === 'workflows' ? 'workflows' : 'chat')}
-        onChangeMainMode={opts.onChangeMainMode}
+        sidebarTab={opts.sidebarTab ?? opts.mainMode ?? (opts.page === 'workflows' ? 'workflows' : 'chat')}
+        onChangeSidebarTab={opts.onChangeSidebarTab ?? opts.onChangeMainMode}
         sidebar={opts.sidebar}
         workflowSidebar={opts.workflowSidebar}
         workflowWorkbench={opts.workflowWorkbench}

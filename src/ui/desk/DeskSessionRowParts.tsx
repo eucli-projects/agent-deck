@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { Box, IconButton, Typography } from '@mui/material'
+import { Box, IconButton, Tooltip, Typography } from '@mui/material'
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined'
 import ChevronRightRoundedIcon from '@mui/icons-material/ChevronRightRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
@@ -206,18 +206,20 @@ export function DeskSessionBody(props: {
       ) : null}
 
       {compact ? null : (
-        <IconButton
-          size="small"
-          aria-label={`从工作桌面移除 ${session.title}`}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => {
-            event.stopPropagation()
-            props.onRemove()
-          }}
-          sx={{ color: 'text.disabled', '&:hover': { bgcolor: 'transparent', color: 'text.primary' } }}
-        >
-          <CloseRoundedIcon sx={{ fontSize: 16 }} />
-        </IconButton>
+        <Tooltip title="从当前桌面移出（不删除记录）">
+          <IconButton
+            size="small"
+            aria-label={`从工作桌面移除 ${session.title}`}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              props.onRemove()
+            }}
+            sx={{ color: 'text.disabled', '&:hover': { bgcolor: 'transparent', color: 'text.primary' } }}
+          >
+            <CloseRoundedIcon sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>
       )}
     </Box>
   )
@@ -226,6 +228,7 @@ export function DeskSessionBody(props: {
 export function DeskGroupChildren(props: {
   group: Pick<DeskGroupView, 'color'>
   empty?: boolean
+  emptyHint?: string
   setBodyRef?: (node: HTMLElement | null) => void
   children?: React.ReactNode
 }) {
@@ -270,7 +273,7 @@ export function DeskGroupChildren(props: {
             userSelect: 'none',
           }}
         >
-          拖会话到这里
+          {props.emptyHint || '拖到这里收纳'}
         </Box>
       ) : (
         props.children

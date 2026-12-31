@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import packageJson from '../../package.json'
-import { deskSessionRowId } from '../ui/desk/model'
+import { DEFAULT_DESK_ID, deskSessionRowId } from '../ui/desk/model'
 import { createDeckStore } from './deckStore'
-import type { PluginSummary, SchedulerEvent, SessionDetail } from './types'
+import { activeSessionDeskItemIds, activeWorkflowDeskItemIds } from './deskActions'
+import type { PluginSummary, SchedulerEvent, SessionDetail, WorkflowDefinition } from './types'
 
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -697,6 +698,241 @@ describe('DeckStore 调度状态与交互编排', () => {
     expect(notices.some((n) => n.kind === 'error' && n.msg.includes('不支持该选项取值'))).toBe(true)
 
     sse.close()
+    store.dispose()
+  })
+
+  it('会话工作桌面仅为标签页索引：关闭不删服务端、刷新绝不复活已关项、悬空项自动清理、历史库可挂回与彻底删除', async () => {
+    const deleteCalls: string[] = []
+    const eventFetchIds: string[] = []
+    const persistedDesks: unknown[] = []
+    let serverSessions: SessionDetail[] = [makeSession('s-1'), makeSession('s-2')]
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      const routes: Array<{ hit: boolean; run: () => Response }> = [
+        {
+          hit: url.endsWith('/health'),
+          run: () =>
+            jsonRes({
+              status: 'ok',
+              service: 'eucli-agent-scheduler',
+              version: '0.6.0',
+              active_sessions: serverSessions.length,
+              installed_plugins: 1,
+            }),
+        },
+        { hit: method === 'GET' && url.endsWith('/v1/plugins'), run: () => jsonRes({ plugins: [makePlugin()] }) },
+        { hit: method === 'GET' && url.endsWith('/v1/sessions'), run: () => jsonRes({ sessions: serverSessions }) },
+        { hit: method === 'GET' && url.endsWith('/v1/workflows'), run: () => jsonRes({ workflows: [] }) },
+        {
+          hit: method === 'GET' && url.includes('/events'),
+          run: () => {
+            const m = /\/v1\/sessions\/([^/]+)\/events/.exec(url)
+            if (m) eventFetchIds.push(m[1])
+            return jsonRes({ events: [] })
+          },
+        },
+        { hit: url.includes('/stream'), run: () => new Response(createControllableSseStream().stream, { status: 200 }) },
+        {
+          hit: method === 'DELETE' && url.includes('/v1/sessions/'),
+          run: () => {
+            deleteCalls.push(url)
+            const m = /\/v1\/sessions\/([^/?]+)/.exec(url)
+            if (m) serverSessions = serverSessions.filter((s) => s.record.id !== m[1])
+            return jsonRes({ deleted: true })
+          },
+        },
+      ]
+      const matched = routes.find((r) => r.hit)
+      return matched ? matched.run() : jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      initialDesks: {
+        activeDeskId: DEFAULT_DESK_ID,
+        spaces: {
+          desks: [
+            {
+              id: DEFAULT_DESK_ID,
+              name: '默认桌面',
+              color: '#5b8def',
+              items: [
+                { type: 'session', sessionId: 's-1' },
+                { type: 'session', sessionId: 's-2' },
+              ],
+            },
+            {
+              id: 'desk-second',
+              name: '工作区二',
+              color: '#22c55e',
+              items: [{ type: 'session', sessionId: 's-1' }],
+            },
+          ],
+        },
+      },
+      fetchImpl: fetchMock,
+      persistDesks: (desks) => {
+        persistedDesks.push(desks)
+      },
+    })
+
+    await store.connectAndSync()
+    expect(store.getSnapshot().activeSessionId).toBe('s-1')
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-1', 's-2'])
+
+    // 1. 点击桌面 × 关闭 s-1：零 DELETE 请求、持久化新桌面、只移除当前桌面、工作区二保留、自动切到 s-2 并加载其历史
+    persistedDesks.length = 0
+    store.closeSessionFromActiveDesk('s-1')
+    await Promise.resolve()
+    expect(deleteCalls).toEqual([])
+    expect(persistedDesks.length).toBe(1)
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-2'])
+    expect(store.getSnapshot().desks.spaces.desks[1].items).toEqual([{ type: 'session', sessionId: 's-1' }])
+    expect(store.getSnapshot().sessionsById['s-1']).toBeTruthy()
+    expect(store.getSnapshot().sessionOrder).toEqual(['s-1', 's-2'])
+    expect(store.getSnapshot().activeSessionId).toBe('s-2')
+    expect(eventFetchIds).toContain('s-2')
+
+    // 2. 服务端新增 s-3 且 s-1 仍在，刷新列表绝不把已关的 s-1 或外部 s-3 强行塞回当前桌面
+    serverSessions = [makeSession('s-1'), makeSession('s-2'), makeSession('s-3')]
+    await store.refreshSessions()
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-2'])
+    expect(store.getSnapshot().sessionOrder).toEqual(['s-1', 's-2', 's-3'])
+
+    // 3. 服务端删掉 s-2 后刷新：仅自动清理悬空 ID s-2，并持久化
+    persistedDesks.length = 0
+    serverSessions = [makeSession('s-1'), makeSession('s-3')]
+    await store.refreshSessions()
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual([])
+    expect(persistedDesks.length).toBe(1)
+
+    // 4. 从历史库图钉挂回 s-1（不切换当前选中）与打开 s-3（挂回并选中）
+    store.pinSessionToActiveDesk('s-1')
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-1'])
+    expect(store.getSnapshot().activeSessionId).toBe('')
+    await store.openSessionFromHistory('s-3')
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-1', 's-3'])
+    expect(store.getSnapshot().activeSessionId).toBe('s-3')
+
+    // 5. 彻底删除 s-1：发真实 DELETE 并同步清扫所有桌面引用
+    await store.deleteSession('s-1', { purge: true })
+    expect(deleteCalls.some((u) => u.includes('/v1/sessions/s-1'))).toBe(true)
+    expect(store.getSnapshot().sessionsById['s-1']).toBeUndefined()
+    expect(activeSessionDeskItemIds(store.getSnapshot().desks)).toEqual(['s-3'])
+    expect(store.getSnapshot().desks.spaces.desks[1].items).toEqual([])
+    store.dispose()
+  })
+
+  it('调度任务工作桌面与会话同构：关闭标签不删定义、刷新不复活已关项、总库可挂回与彻底删除', async () => {
+    const makeWf = (id: string, name: string): WorkflowDefinition => ({
+      id,
+      name,
+      description: '',
+      literal_placeholder_allowlist: [],
+      nodes: [],
+      created_at: '2026-12-31T00:00:00Z',
+      updated_at: '2026-12-31T00:00:00Z',
+    })
+    const deleteCalls: string[] = []
+    const persistedDesks: unknown[] = []
+    let serverWorkflows: WorkflowDefinition[] = [makeWf('wf-1', '任务一'), makeWf('wf-2', '任务二')]
+
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      if (url.endsWith('/health')) {
+        return jsonRes({ status: 'ok', service: 'eucli-agent-scheduler', version: '0.6.0', active_sessions: 0, installed_plugins: 1 })
+      }
+      if (method === 'GET' && url.endsWith('/v1/plugins')) return jsonRes({ plugins: [makePlugin()] })
+      if (method === 'GET' && url.endsWith('/v1/sessions')) return jsonRes({ sessions: [] })
+      if (method === 'GET' && url.endsWith('/v1/workflows')) return jsonRes({ workflows: serverWorkflows })
+      if (method === 'GET' && url.endsWith('/runs')) return jsonRes({ runs: [] })
+      if (method === 'DELETE' && url.includes('/v1/workflows/')) {
+        deleteCalls.push(url)
+        const m = /\/v1\/workflows\/([^/?]+)/.exec(url)
+        if (m) serverWorkflows = serverWorkflows.filter((w) => w.id !== m[1])
+        return jsonRes({ deleted: true })
+      }
+      return jsonRes({ error: { code: 'not_found', message: url } }, 404)
+    })
+
+    const store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      initialDesks: {
+        workflowSpaces: {
+          activeDeskId: DEFAULT_DESK_ID,
+          spaces: {
+            desks: [
+              {
+                id: DEFAULT_DESK_ID,
+                name: '默认桌面',
+                color: '#5b8def',
+                items: [
+                  { type: 'session', sessionId: 'wf-1' },
+                  { type: 'session', sessionId: 'wf-2' },
+                ],
+              },
+              {
+                id: 'wf-desk-2',
+                name: '发布任务区',
+                color: '#f59e0b',
+                items: [{ type: 'session', sessionId: 'wf-1' }],
+              },
+            ],
+          },
+        },
+      },
+      fetchImpl: fetchMock,
+      persistDesks: (desks) => {
+        persistedDesks.push(desks)
+      },
+    })
+
+    await store.connectAndSync()
+    await store.refreshWorkflows()
+    expect(store.getSnapshot().selectedWorkflowId).toBe('wf-1')
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-1', 'wf-2'])
+
+    // 1. 关闭当前桌面中的 wf-1：零 DELETE、只移出当前桌面、工作区二保留、选中切到 wf-2、总库仍保留 wf-1
+    persistedDesks.length = 0
+    store.closeWorkflowFromActiveDesk('wf-1')
+    expect(deleteCalls).toEqual([])
+    expect(persistedDesks.length).toBe(1)
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-2'])
+    expect(store.getSnapshot().desks.workflowSpaces.spaces.desks[1].items).toEqual([
+      { type: 'session', sessionId: 'wf-1' },
+    ])
+    expect(store.getSnapshot().workflows.map((w) => w.id)).toEqual(['wf-1', 'wf-2'])
+    expect(store.getSnapshot().selectedWorkflowId).toBe('wf-2')
+
+    // 2. 服务端新增 wf-3 后刷新：绝不复活已关的 wf-1，也不把外部 wf-3 塞进当前桌面
+    serverWorkflows = [makeWf('wf-1', '任务一'), makeWf('wf-2', '任务二'), makeWf('wf-3', '任务三')]
+    await store.refreshWorkflows()
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-2'])
+    expect(store.getSnapshot().workflows.map((w) => w.id)).toEqual(['wf-1', 'wf-2', 'wf-3'])
+
+    // 3. 服务端删除 wf-2 后刷新：自动清理悬空引用
+    serverWorkflows = [makeWf('wf-1', '任务一'), makeWf('wf-3', '任务三')]
+    await store.refreshWorkflows()
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual([])
+    expect(store.getSnapshot().selectedWorkflowId).toBe('')
+
+    // 4. 从总库挂回 wf-1（不切换选中）与打开 wf-3（挂回并选中）
+    store.pinWorkflowToActiveDesk('wf-1')
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-1'])
+    expect(store.getSnapshot().selectedWorkflowId).toBe('')
+    await store.openWorkflowFromLibrary('wf-3')
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-1', 'wf-3'])
+    expect(store.getSnapshot().selectedWorkflowId).toBe('wf-3')
+
+    // 5. 彻底删除 wf-1：发真实 DELETE 并清扫所有工作流桌面引用
+    const deleted = await store.deleteWorkflow('wf-1')
+    expect(deleted).toBe(true)
+    expect(deleteCalls.some((u) => u.includes('/v1/workflows/wf-1'))).toBe(true)
+    expect(activeWorkflowDeskItemIds(store.getSnapshot().desks)).toEqual(['wf-3'])
+    expect(store.getSnapshot().desks.workflowSpaces.spaces.desks[1].items).toEqual([])
     store.dispose()
   })
 })

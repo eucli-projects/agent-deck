@@ -194,11 +194,13 @@ describe('UI 质量与缺陷防回归静态契约', () => {
     expect(badKeys).toEqual([])
   })
 
-  it('所有提供破坏性删除/吊销入口的工作流与密钥管理组件必须挂载 ConfirmDialog 二次确认', () => {
+  it('所有提供破坏性删除/吊销入口的工作流、记录总库与密钥管理组件必须挂载 ConfirmDialog 二次确认', () => {
     const files = [
+      'src/ui/workflows/WorkflowAssetGalleryPage.tsx',
       'src/ui/workflows/WorkflowNodeInspector.tsx',
       'src/ui/workflows/WorkflowCanvasMenus.tsx',
       'src/ui/workflows/WorkflowWorkbench.tsx',
+      'src/ui/library/RecordLibraryDialog.tsx',
       'src/ui/settings/ApiKeysPanel.tsx',
     ]
     for (const rel of files) {
@@ -213,5 +215,75 @@ describe('UI 质量与缺陷防回归静态契约', () => {
       visit(sf)
       expect(rendersConfirmDialog, `${rel} 必须使用 ConfirmDialog 做二次确认`).toBe(true)
     }
+  })
+
+  it('App.tsx 工作桌面 onRemoveSession 严禁绑定服务端破坏性删除，必须仅移出当前桌面标签', () => {
+    const sf = parseTsx('src/App.tsx')
+    const forbiddenCalls = ['deleteSession', 'deleteWorkflow', 'setDeleteSessionTarget', 'setDeleteWorkflowTarget']
+    const handlers: string[] = []
+
+    const visit = (node: ts.Node) => {
+      if (ts.isPropertyAssignment(node) && node.name.getText() === 'onRemoveSession') {
+        handlers.push(node.initializer.getText())
+      } else if (ts.isJsxAttribute(node) && node.name.getText() === 'onRemoveSession') {
+        handlers.push(node.initializer?.getText() ?? '')
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+
+    expect(handlers.length).toBeGreaterThanOrEqual(2)
+    for (const handlerText of handlers) {
+      for (const bad of forbiddenCalls) {
+        expect(handlerText, `工作桌面移除回调不得触发 ${bad}`).not.toContain(bad)
+      }
+    }
+  })
+
+  it('scheduler 同步层严禁复活已关闭桌面标签（禁止重新引入全量灌回桌面的 reconcile 辅助函数）', () => {
+    const schedulerDir = path.join(REPO_ROOT, 'src', 'scheduler')
+    const forbiddenNames = [
+      'reconcileDesksWithSessions',
+      'reconcileWorkflowDesksWithIds',
+      'reconcileSpaceCollectionWithIds',
+    ]
+    const hits: string[] = []
+    for (const entry of fs.readdirSync(schedulerDir)) {
+      if (!entry.endsWith('.ts') || entry.includes('.test.')) continue
+      const content = fs.readFileSync(path.join(schedulerDir, entry), 'utf8')
+      for (const name of forbiddenNames) {
+        if (content.includes(name)) hits.push(`${entry}: ${name}`)
+      }
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('侧边栏工作桌面标签与右侧主视窗严格解耦：WorkspaceSidebarSlot 仅绑定 sidebarTab 且顶栏任务资产库按钮不限定在 workflows 页', () => {
+    const wsSf = parseTsx('src/ui/workspace/AgentDeckWorkspace.tsx')
+    let sidebarSlotFound = false
+    let usesSidebarTab = false
+    let leaksMainMode = false
+    const visitWs = (node: ts.Node) => {
+      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+        if (jsxTagName(node) === 'WorkspaceSidebarSlot') {
+          sidebarSlotFound = true
+          if (getJsxAttr(node, 'sidebarTab')) usesSidebarTab = true
+          if (getJsxAttr(node, 'mainMode') || getJsxAttr(node, 'isWorkflows')) leaksMainMode = true
+        }
+      }
+      ts.forEachChild(node, visitWs)
+    }
+    visitWs(wsSf)
+    expect(sidebarSlotFound).toBe(true)
+    expect(usesSidebarTab).toBe(true)
+    expect(leaksMainMode).toBe(false)
+
+    const appText = fs.readFileSync(path.join(REPO_ROOT, 'src/App.tsx'), 'utf8')
+    expect(appText).toContain('TopbarNavHistoryControls')
+    expect(appText).toContain('TopbarWorkflowGalleryButton')
+    expect(appText).not.toMatch(/page\s*===\s*'workflows'\s*\?\s*\(\s*<TopbarWorkflowGalleryButton/)
+
+    const topBarText = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/workspace/DeckTopBar.tsx'), 'utf8')
+    expect(topBarText).not.toContain('ConnectionStatusBadge')
   })
 })

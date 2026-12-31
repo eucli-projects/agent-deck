@@ -44,10 +44,16 @@ export {
   type WorkflowPresetTemplate,
   type WorkflowStatusBadgeMeta,
 } from './workflowGraph'
+export {
+  WorkflowAssetGalleryPage,
+  type WorkflowAssetFilterKey,
+  type WorkflowAssetGalleryPageProps,
+} from './WorkflowAssetGalleryPage'
 export { WorkflowCanvasMenus, WorkflowCanvasZoomBar, type CanvasContextMenuState } from './WorkflowCanvasMenus'
 export { WorkflowCanvasWires, type PendingWireDraft, type WorkflowCanvasWiresProps } from './WorkflowCanvasWires'
 export { WorkflowGraphNodeCard, type PortKind, type WorkflowGraphNodeCardProps } from './WorkflowGraphNodeCard'
 export { WorkflowJsonDialog, type WorkflowJsonDialogProps } from './WorkflowJsonDialog'
+export { WorkflowMiniGraphPreview } from './WorkflowMiniGraphPreview'
 export { WorkflowNodeCanvas, type WorkflowNodeCanvasProps } from './WorkflowNodeCanvas'
 export { WorkflowNodeInspector, type WorkflowNodeInspectorProps } from './WorkflowNodeInspector'
 export {

@@ -154,10 +154,11 @@ export function DeskSpaceRenameDialog(props: {
 
 export function DeskSpaceDeleteDialog(props: {
   plan: DeskSpaceDeletePlan | null
+  itemLabel?: string
   onClose: () => void
   onConfirm: (deskId: string) => void
 }) {
-  const { plan, onClose, onConfirm } = props
+  const { plan, itemLabel = '会话', onClose, onConfirm } = props
   return (
     <DependableDialog open={Boolean(plan)} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>删除桌面？</DialogTitle>
@@ -165,7 +166,7 @@ export function DeskSpaceDeleteDialog(props: {
         <Box sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.8 }}>
           桌面「{plan?.deskName || ''}」将被移除。
           {plan && plan.leavingSessions > 0
-            ? `上面的 ${plan.leavingSessions} 条会话会从工作桌面移出（不会删除原会话记录）。`
+            ? `上面的 ${plan.leavingSessions} 条${itemLabel}会从工作桌面移出（不会删除原${itemLabel}记录）。`
             : ''}
         </Box>
       </DialogContent>

@@ -330,6 +330,7 @@ export type DeskSessionListProps = {
   rows: readonly DeskRowView[]
   activeSessionId: string
   emptyText?: string
+  emptyAction?: React.ReactNode
   onOpenSession: (session: DeskSessionView) => void
   onRemoveSession: (session: DeskSessionView) => void
   onDismissNotice: (session: DeskSessionView) => void
@@ -345,6 +346,7 @@ export function DeskSessionList(props: DeskSessionListProps) {
     rows,
     activeSessionId,
     emptyText = '桌面上还没有会话',
+    emptyAction,
     onOpenSession,
     onRemoveSession,
     onDismissNotice,
@@ -438,6 +440,7 @@ export function DeskSessionList(props: DeskSessionListProps) {
     return (
       <Box sx={LIST_SX}>
         <Typography sx={{ px: 0.75, py: 0.5, fontSize: 12, color: 'text.disabled' }}>{emptyText}</Typography>
+        {emptyAction ? <Box sx={{ px: 0.75, pt: 0.75 }}>{emptyAction}</Box> : null}
       </Box>
     )
   }

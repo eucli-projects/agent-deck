@@ -17,7 +17,9 @@ export type DeskSidebarPanelProps = {
   activeDeskId: string
   rows: readonly DeskRowView[]
   activeSessionId: string
+  itemLabel?: string
   emptyText?: string
+  emptyAction?: React.ReactNode
   onSelectDesk: (deskId: string) => void
   onCreateDesk: () => void
   onRenameDesk: (deskId: string, name: string) => void
@@ -47,7 +49,9 @@ export const DeskSidebarPanel = React.memo(function DeskSidebarPanel(props: Desk
     activeDeskId,
     rows,
     activeSessionId,
+    itemLabel = '会话',
     emptyText,
+    emptyAction,
     onSelectDesk,
     onCreateDesk,
     onRenameDesk,
@@ -128,6 +132,7 @@ export const DeskSidebarPanel = React.memo(function DeskSidebarPanel(props: Desk
         rows={rows}
         activeSessionId={activeSessionId}
         emptyText={emptyText}
+        emptyAction={emptyAction}
         onOpenSession={onOpenSession}
         onRemoveSession={onRemoveSession}
         onDismissNotice={onDismissNotice}
@@ -140,6 +145,7 @@ export const DeskSidebarPanel = React.memo(function DeskSidebarPanel(props: Desk
 
       <DeskGroupTagMenu
         state={groupMenu}
+        itemLabel={itemLabel}
         otherDesks={otherDesks}
         onClose={() => setGroupMenu(null)}
         onRename={(group) => setRenameTarget(group)}
@@ -165,12 +171,14 @@ export const DeskSidebarPanel = React.memo(function DeskSidebarPanel(props: Desk
 
       <DeskGroupTagRemoveDialog
         plan={removePlan}
+        itemLabel={itemLabel}
         onClose={() => setRemovePlan(null)}
         onConfirm={onRemoveGroupWithSessions}
       />
 
       <DeskSpaceDeleteDialog
         plan={deleteDeskPlan}
+        itemLabel={itemLabel}
         onClose={() => setDeleteDeskPlan(null)}
         onConfirm={onDeleteDesk}
       />

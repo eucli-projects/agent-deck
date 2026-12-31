@@ -979,4 +979,313 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
     await flushMicrotasks()
     expect(pluginFetchCount).toBeGreaterThan(countBeforeTab)
   })
+
+  it('会话工作桌面点击关闭仅移除标签且不删服务端记录，历史记录弹窗支持检索挂回与二次确认彻底删除', async () => {
+    const deleteCalls: string[] = []
+    let serverSessions: SessionDetail[] = [
+      {
+        record: {
+          id: 'sess-keep',
+          plugin_id: 'codex-agent',
+          cwd: '/repo/demo',
+          state: 'idle',
+          options: {},
+          permission_policy: 'manual',
+          idle_ttl_secs: 600,
+          last_seq: 0,
+          created_at: '2026-12-31T08:00:00Z',
+          updated_at: '2026-12-31T08:00:00Z',
+          last_activity_at: '2026-12-31T08:00:00Z',
+        },
+        snapshot: {
+          state: 'idle',
+          last_seq: 0,
+          assistant_chars: 0,
+          assistant_text_preview: '',
+          active_tools: [],
+          plan: [],
+          pending_permissions: [],
+          pending_elicitation: null,
+          options: [],
+          usage: {},
+          last_error: null,
+        },
+        queued_prompts: 0,
+      },
+    ]
+
+    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+      const parsed = new URL(String(input))
+      const method = init?.method ?? 'GET'
+      if (parsed.pathname === '/health') {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.6.1',
+          active_sessions: serverSessions.length,
+          installed_plugins: 0,
+        })
+      }
+      if (method === 'GET' && parsed.pathname === '/v1/plugins') return jsonRes({ plugins: [] })
+      if (method === 'GET' && parsed.pathname === '/v1/sessions') return jsonRes({ sessions: serverSessions })
+      if (method === 'GET' && parsed.pathname === '/v1/workflows') return jsonRes({ workflows: [] })
+      if (method === 'GET' && parsed.pathname.endsWith('/events')) return jsonRes({ events: [] })
+      if (parsed.pathname.endsWith('/stream')) {
+        return new Response(new ReadableStream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (method === 'DELETE' && parsed.pathname === '/v1/sessions/sess-keep') {
+        deleteCalls.push(parsed.pathname)
+        serverSessions = []
+        return jsonRes({ deleted: true })
+      }
+      return jsonRes({ error: { code: 'not_found', message: parsed.pathname } }, 404)
+    })
+
+    store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      initialDesks: {
+        activeDeskId: 'desk-default',
+        spaces: {
+          desks: [
+            {
+              id: 'desk-default',
+              name: '默认桌面',
+              color: '#5b8def',
+              items: [{ type: 'session', sessionId: 'sess-keep' }],
+            },
+          ],
+        },
+      },
+      fetchImpl,
+    })
+    await store.connectAndSync({ silent: true })
+
+    act(() => {
+      root!.render(
+        <ToastProvider>
+          <AgentDeckApp
+            store={store!}
+            launchInfo={{ launched: false, standalone: true, mode: 'standalone', overrides: [] }}
+            initialCommand={null}
+            runtimeCommand={null}
+            status={null}
+            sidecarHealth={{ ok: true, dataVersion: 1 }}
+            sidecarClient={null}
+            phase="ready"
+            busy={false}
+            connectionError={null}
+            tauriRuntime={false}
+            themeSettings={defaultColorThemeSettings()}
+            themeDraft={null}
+            wallpaperSettings={defaultWallpaperSettings()}
+            onThemeDraftChange={vi.fn()}
+            onCommitThemeSettings={vi.fn()}
+            onPreviewWallpaperSettings={vi.fn()}
+            onCommitWallpaperSettings={vi.fn()}
+            onPickDataDir={vi.fn()}
+            onRestartBackend={vi.fn()}
+            onDismissConnectionError={vi.fn()}
+          />
+        </ToastProvider>,
+      )
+    })
+
+    // 1. 点击工作桌面条目的 × 按钮：零确认弹窗、零 DELETE 请求、立刻从桌面关闭
+    const removeBtn = host!.querySelector('button[aria-label^="从工作桌面移除"]') as HTMLButtonElement
+    expect(removeBtn).toBeTruthy()
+    act(() => {
+      removeBtn.click()
+    })
+    await flushMicrotasks()
+    expect(deleteCalls).toEqual([])
+    expect(host!.querySelector('button[aria-label^="从工作桌面移除"]')).toBeNull()
+
+    // 2. 打开「会话历史记录」弹窗：按钮不挂常驻小红点，弹窗能在「未在当前桌面」中找到 sess-keep，点图钉挂回桌面
+    const historyBtn = host!.querySelector('[data-testid="open-session-history-btn"]') as HTMLButtonElement
+    expect(historyBtn).toBeTruthy()
+    expect(historyBtn.querySelector('.MuiBadge-dot')).toBeNull()
+    act(() => {
+      historyBtn.click()
+    })
+    await flushMicrotasks()
+    const historyDialog = document.body.querySelector('[data-testid="session-history-dialog"]') as HTMLElement
+    expect(historyDialog).toBeTruthy()
+    act(() => {
+      ;(historyDialog.querySelector('[data-library-filter="off_desk"]') as HTMLButtonElement).click()
+    })
+    expect(historyDialog.querySelector('[data-library-item="sess-keep"]')).toBeTruthy()
+    act(() => {
+      ;(historyDialog.querySelector('[data-library-pin="sess-keep"]') as HTMLButtonElement).click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('button[aria-label^="从工作桌面移除"]')).toBeTruthy()
+
+    // 3. 在历史记录中点彻底删除并二次确认：发送真实 DELETE 并同步从桌面与历史库移除
+    act(() => {
+      ;(historyDialog.querySelector('[data-library-filter="all"]') as HTMLButtonElement).click()
+    })
+    act(() => {
+      ;(historyDialog.querySelector('[data-library-delete="sess-keep"]') as HTMLButtonElement).click()
+    })
+    expect(deleteCalls).toEqual([])
+    const confirmBtn = findButtonByText(document.body, '确认彻底删除')
+    act(() => {
+      confirmBtn.click()
+    })
+    await flushMicrotasks()
+    expect(deleteCalls).toEqual(['/v1/sessions/sess-keep'])
+    expect(host!.querySelector('button[aria-label^="从工作桌面移除"]')).toBeNull()
+  })
+
+  it('任务资产库常驻顶栏右侧且与左侧快捷桌面栏解耦：从对话切入资产库不强改侧栏，翻动侧栏也不抢占主界面', async () => {
+    const fetchImpl: typeof fetch = vi.fn(async (input) => {
+      const parsed = new URL(String(input))
+      if (parsed.pathname === '/health') {
+        return jsonRes({
+          status: 'ok',
+          service: 'eucli-agent-scheduler',
+          version: '0.6.1',
+          active_sessions: 0,
+          installed_plugins: 0,
+        })
+      }
+      if (parsed.pathname === '/v1/plugins') return jsonRes({ plugins: [] })
+      if (parsed.pathname === '/v1/sessions') return jsonRes({ sessions: [] })
+      if (parsed.pathname === '/v1/workflows') {
+        return jsonRes({
+          workflows: [
+            {
+              id: 'wf-asset-1',
+              name: '每日构建流水线',
+              description: '独立资产卡片测试',
+              literal_placeholder_allowlist: [],
+              nodes: [],
+              created_at: '2026-12-31T08:00:00Z',
+              updated_at: '2026-12-31T08:00:00Z',
+            },
+          ],
+        })
+      }
+      if (parsed.pathname.endsWith('/runs')) return jsonRes({ runs: [] })
+      return jsonRes({ error: { code: 'not_found', message: parsed.pathname } }, 404)
+    })
+
+    store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      fetchImpl,
+    })
+    await store.connectAndSync({ silent: true })
+
+    act(() => {
+      root!.render(
+        <ToastProvider>
+          <AgentDeckApp
+            store={store!}
+            launchInfo={{ launched: false, standalone: true, mode: 'standalone', overrides: [] }}
+            initialCommand={null}
+            runtimeCommand={null}
+            status={null}
+            sidecarHealth={{ ok: true, dataVersion: 1 }}
+            sidecarClient={null}
+            phase="ready"
+            busy={false}
+            connectionError={null}
+            tauriRuntime={false}
+            themeSettings={defaultColorThemeSettings()}
+            themeDraft={null}
+            wallpaperSettings={defaultWallpaperSettings()}
+            onThemeDraftChange={vi.fn()}
+            onCommitThemeSettings={vi.fn()}
+            onPreviewWallpaperSettings={vi.fn()}
+            onCommitWallpaperSettings={vi.fn()}
+            onPickDataDir={vi.fn()}
+            onRestartBackend={vi.fn()}
+            onDismissConnectionError={vi.fn()}
+          />
+        </ToastProvider>,
+      )
+    })
+    await flushMicrotasks()
+
+    // 1. 处于默认对话主视窗时，顶栏右侧即常驻「前进/后退 + 任务资产库」，且顶栏不含已连接胶囊
+    const topbar = host!.querySelector('[data-area="deck-topbar"]') as HTMLElement
+    expect(topbar.textContent).not.toContain('已连接')
+    const backBtn = host!.querySelector('[data-testid="nav-back-btn"]') as HTMLButtonElement
+    const forwardBtn = host!.querySelector('[data-testid="nav-forward-btn"]') as HTMLButtonElement
+    const galleryBtn = host!.querySelector('[data-testid="open-workflow-gallery-btn"]') as HTMLButtonElement
+    expect(backBtn.disabled).toBe(true)
+    expect(forwardBtn.disabled).toBe(true)
+    expect(galleryBtn).toBeTruthy()
+    const sidebarTabs = host!.querySelector('[data-testid="workspace-mode-tabs"]') as HTMLElement
+    const sessionTab = Array.from(sidebarTabs.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes('会话'),
+    ) as HTMLElement
+    const wfTab = Array.from(sidebarTabs.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes('调度任务'),
+    ) as HTMLElement
+    expect(sessionTab.getAttribute('aria-selected')).toBe('true')
+
+    // 2. 点击顶栏「任务资产库」：右侧进入资产卡片页，左侧侧边栏纹丝不动仍停在「会话」，后退按钮启用
+    act(() => {
+      galleryBtn.click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeTruthy()
+    expect(host!.querySelector('[data-workflow-asset-card="wf-asset-1"]')).toBeTruthy()
+    expect(sessionTab.getAttribute('aria-selected')).toBe('true')
+    expect(backBtn.disabled).toBe(false)
+
+    // 3. 在资产库页点击卡片进入工作流画布，再打开设置：三类页面位于同一条前进/后退时间轴
+    act(() => {
+      ;(host!.querySelector('[data-workflow-asset-card="wf-asset-1"]') as HTMLElement).click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeNull()
+    expect(host!.querySelector('[data-area="workflow-main-host"]')?.getAttribute('aria-hidden')).toBeNull()
+    expect(sessionTab.getAttribute('aria-selected')).toBe('true')
+
+    act(() => {
+      ;(host!.querySelector('button[aria-label="打开设置"]') as HTMLButtonElement).click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-workspace-view="settings"]')?.getAttribute('aria-hidden')).toBeNull()
+
+    // 4. 在设置页点后退 -> 回到工作流画布 -> 再点后退 -> 回到任务资产库 -> 再点后退 -> 回到对话！
+    act(() => {
+      backBtn.click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-workspace-view="settings"]')?.getAttribute('aria-hidden')).toBe('true')
+    expect(host!.querySelector('[data-area="workflow-main-host"]')?.getAttribute('aria-hidden')).toBeNull()
+
+    act(() => {
+      backBtn.click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeTruthy()
+
+    // 翻动左侧侧边栏到「调度任务」，右侧依然停留在资产库不被抢占
+    act(() => {
+      wfTab.click()
+    })
+    await flushMicrotasks()
+    expect(wfTab.getAttribute('aria-selected')).toBe('true')
+    expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeTruthy()
+
+    // 再点后退回到对话，再点前进回到资产库：侧边栏全程保持「调度任务」不被强切
+    act(() => {
+      backBtn.click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-area="chat-main"]')?.getAttribute('aria-hidden')).toBeNull()
+    expect(forwardBtn.disabled).toBe(false)
+    expect(wfTab.getAttribute('aria-selected')).toBe('true')
+
+    act(() => {
+      forwardBtn.click()
+    })
+    await flushMicrotasks()
+    expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeTruthy()
+    expect(wfTab.getAttribute('aria-selected')).toBe('true')
+  })
 })

@@ -7,26 +7,13 @@ import type { ImageViewerItem } from '../ui/dialogs/ImageDialog'
 import type { MermaidViewerItem } from '../ui/dialogs/MermaidDialog'
 import type { SchedulerHealthView } from '../ui/settings/SchedulerConnectionPanel'
 import {
+  activeSessionDeskItemIds,
   applyAddSessionToActiveDesk,
-  applyCollapseAllGroups,
-  applyCreateDesk,
-  applyCreateGroup,
-  applyDeleteDesk,
-  applyDissolveGroup,
-  applyMoveGroupToDesk,
-  applyMoveUnit,
-  applyMoveUnitToGroupEnd,
-  applyRemoveGroupWithSessions,
+  applyPruneSessionDesks,
+  applyRemoveSessionFromActiveDesk,
   applyRemoveSessionFromAllDesks,
-  applyRenameDesk,
-  applyRenameGroup,
-  applyReorderDesks,
-  applySelectDesk,
-  applySetDeskColor,
-  applySetGroupColor,
   applySetSettingsNavOrder,
   applySetSidebarWidth,
-  applyToggleGroupCollapsed,
   applyToggleSidebar,
 } from './deskActions'
 import { formatClockTime, type SessionTimelineState } from './eventHelpers'
@@ -46,10 +33,15 @@ import {
 import {
   normalizePersistedDesks,
   normalizePersistedScheduler,
-  reconcileDesksWithSessions,
 } from './mappers'
-import { createWorkflowDeskController, type DeskSpaceController } from './deskSpaceController'
+import {
+  createSessionDeskController,
+  createWorkflowDeskController,
+  type DeskSpaceController,
+} from './deskSpaceController'
 import { createKeyOps, type KeyOpsController } from './keyOps'
+import { createMediaViewerOps, type MediaViewerController } from './mediaViewerOps'
+import { createNewSessionOps, type NewSessionOpsController } from './newSessionOps'
 import { createPluginOps, type PluginOpsController } from './pluginOps'
 import {
   createSessionInteractionOps,
@@ -59,9 +51,7 @@ import { openSessionEventStream, type SessionEventStreamHandle } from './sseStre
 import { createWorkflowOps, type WorkflowOpsController } from './workflowOps'
 import {
   DEFAULT_CLIENT_VERSION,
-  buildDefaultOptionsMap,
   createInitialDeckSnapshot,
-  defaultNewSessionDialog,
   reconcileNewSessionDialog,
   storeErrorText,
   type DeckStoreNotifyKind,
@@ -92,6 +82,9 @@ export class DeckStore {
   private readonly keyOps: KeyOpsController
   private readonly workflowOps: WorkflowOpsController
   private readonly interactionOps: SessionInteractionController
+  private readonly mediaViewerOps: MediaViewerController
+  private readonly newSessionOps: NewSessionOpsController
+  readonly sessionDesks: DeskSpaceController
   readonly workflowDesks: DeskSpaceController
   private readonly fetchImpl?: typeof fetch
   private readonly timeouts?: SchedulerTimeouts
@@ -147,7 +140,25 @@ export class DeckStore {
       persistDesks: (desks) => this.commitDesksPersistence(desks),
     })
 
-    this.workflowDesks = createWorkflowDeskController((updater) => this.mutateDesks(updater))
+    this.mediaViewerOps = createMediaViewerOps((updater) => this.setState(updater))
+    this.newSessionOps = createNewSessionOps({
+      getState: () => this.state,
+      setState: (updater) => this.setState(updater),
+      createClient: () => this.createClient(),
+      refreshPlugins: (opts) => this.refreshPlugins(opts),
+      upsertPluginSummary: (plugin) => this.upsertPluginSummary(plugin),
+      attachSessionStream: (sid, afterSeq) => this.attachSessionStream(sid, afterSeq),
+      commitDesksPersistence: (desks) => this.commitDesksPersistence(desks),
+      notify: (msg, kind) => this.notify(msg, kind),
+    })
+    this.sessionDesks = createSessionDeskController(
+      (updater) => this.mutateDesks(updater),
+      () => this.reconcileActiveSessionToActiveDesk(),
+    )
+    this.workflowDesks = createWorkflowDeskController(
+      (updater) => this.mutateDesks(updater),
+      () => this.workflowOps.reconcileSelectionToActiveDesk(),
+    )
   }
 
   setCallbacks(callbacks: {
@@ -440,6 +451,7 @@ export class DeckStore {
   ): void {
     let probePluginId = ''
     let probeCwd = '.'
+    let prunedDesksToPersist: PersistedDesksState | null = null
     this.setState((prev) => {
       const nextSessionsById: Record<string, SessionTimelineState> = {}
       const order: string[] = []
@@ -453,8 +465,14 @@ export class DeckStore {
         prev.selectedPluginId && plugins.some((p) => p.id === prev.selectedPluginId)
           ? prev.selectedPluginId
           : (plugins[0]?.id ?? '')
+      const validIds = new Set(order)
+      const prunedDesks = applyPruneSessionDesks(prev.desks, validIds)
+      if (prunedDesks !== prev.desks) prunedDesksToPersist = prunedDesks
+      const activeDeskIds = activeSessionDeskItemIds(prunedDesks)
       const activeSessionId =
-        prev.activeSessionId && nextSessionsById[prev.activeSessionId] ? prev.activeSessionId : (order[0] ?? '')
+        prev.activeSessionId && nextSessionsById[prev.activeSessionId]
+          ? prev.activeSessionId
+          : (activeDeskIds[0] ?? '')
       const reconciled = reconcileNewSessionDialog(prev.newSessionDialog, plugins)
       probePluginId = reconciled.shouldProbePluginId
       probeCwd = reconciled.dialog.cwd
@@ -468,10 +486,11 @@ export class DeckStore {
         sessionsById: nextSessionsById,
         sessionOrder: order,
         activeSessionId,
-        desks: reconcileDesksWithSessions(prev.desks, order),
+        desks: prunedDesks,
         newSessionDialog: reconciled.dialog,
       }
     })
+    if (prunedDesksToPersist) this.commitDesksPersistence(prunedDesksToPersist)
     if (probePluginId) void this.probeNewSessionOptions(probePluginId, probeCwd)
   }
 
@@ -502,6 +521,10 @@ export class DeckStore {
 
   refreshWorkflows = (options?: { silent?: boolean }) => this.workflowOps.refreshWorkflows(options)
   selectWorkflow = (workflowId: string) => this.workflowOps.selectWorkflow(workflowId)
+  openWorkflowFromLibrary = (workflowId: string) => this.workflowOps.openWorkflowFromLibrary(workflowId)
+  pinWorkflowToActiveDesk = (workflowId: string) => this.workflowOps.pinWorkflowToActiveDesk(workflowId)
+  closeWorkflowFromActiveDesk = (workflowId: string) =>
+    this.workflowOps.closeWorkflowFromActiveDesk(workflowId)
   createWorkflow = (input: WorkflowInput) => this.workflowOps.createWorkflow(input)
   replaceWorkflow = (workflowId: string, input: WorkflowInput) =>
     this.workflowOps.replaceWorkflow(workflowId, input)
@@ -523,148 +546,75 @@ export class DeckStore {
         const detail = await this.createClient().getSession(sessionId)
         if (this.disposed) return false
         const timeline = createTimelineState(detail)
-        const nextDesks = applyAddSessionToActiveDesk(this.state.desks, sessionId)
         this.setState((prev) => ({
           ...prev,
           sessionsById: { ...prev.sessionsById, [sessionId]: timeline },
           sessionOrder: [sessionId, ...prev.sessionOrder.filter((id) => id !== sessionId)],
-          desks: nextDesks,
         }))
-        this.commitDesksPersistence(nextDesks)
       } catch (error) {
         this.notify(storeErrorText(error, '打开关联会话失败'), 'error')
         return false
       }
     }
+    this.pinSessionToActiveDesk(sessionId, { silent: true })
     await this.selectSession(sessionId)
     return true
   }
 
-  // ---- 新建会话与会话生命周期 ----
-
-  openNewSessionDialog(): void {
-    const enabled = this.state.plugins.filter((p) => p.enabled && p.health.status === 'ready')
-    const defaultPlugin = enabled[0] ?? this.state.plugins[0]
-    this.setState((prev) => ({
-      ...prev,
-      newSessionDialog: {
-        ...defaultNewSessionDialog(),
-        open: true,
-        pluginId: defaultPlugin?.id ?? '',
-        probedOptions: defaultPlugin?.options ?? [],
-        options: defaultPlugin ? buildDefaultOptionsMap(defaultPlugin.options) : {},
-      },
-    }))
-    if (defaultPlugin?.capabilities.configOptions) {
-      void this.probeNewSessionOptions(defaultPlugin.id, '.')
-    }
-    if (this.state.health.status === 'connected' && !this.state.pluginsLoading) {
-      void this.refreshPlugins({ silent: true })
-    }
+  async openSessionFromHistory(sessionId: string): Promise<boolean> {
+    return this.openSessionById(sessionId)
   }
 
-  closeNewSessionDialog(): void {
-    this.setState((prev) => ({
-      ...prev,
-      newSessionDialog: { ...prev.newSessionDialog, open: false, error: '' },
-    }))
+  pinSessionToActiveDesk(sessionId: string, options?: { silent?: boolean }): void {
+    if (!sessionId || !this.state.sessionsById[sessionId]) return
+    const nextDesks = applyAddSessionToActiveDesk(this.state.desks, sessionId)
+    if (nextDesks === this.state.desks) return
+    this.setState((prev) => ({ ...prev, desks: nextDesks }))
+    this.commitDesksPersistence(nextDesks)
+    if (!options?.silent) this.notify('已添加到当前工作桌面', 'success')
   }
 
-  updateNewSessionDraft(
+  closeSessionFromActiveDesk(sessionId: string): void {
+    if (!sessionId) return
+    const prevDesks = this.state.desks
+    const nextDesks = applyRemoveSessionFromActiveDesk(prevDesks, sessionId)
+    const remainingIds = activeSessionDeskItemIds(nextDesks)
+    let fallbackSessionId = ''
+    this.setState((prev) => {
+      const nextActive =
+        prev.activeSessionId === sessionId ? (remainingIds[0] ?? '') : prev.activeSessionId
+      if (nextActive && nextActive !== prev.activeSessionId) {
+        fallbackSessionId = nextActive
+      }
+      return { ...prev, desks: nextDesks, activeSessionId: nextActive }
+    })
+    if (nextDesks !== prevDesks) this.commitDesksPersistence(nextDesks)
+    if (fallbackSessionId) void this.ensureSessionLoadedAndStreaming(fallbackSessionId)
+  }
+
+  private reconcileActiveSessionToActiveDesk(): void {
+    let fallbackSessionId = ''
+    this.setState((prev) => {
+      if (!prev.activeSessionId) return prev
+      const activeIds = activeSessionDeskItemIds(prev.desks)
+      if (activeIds.includes(prev.activeSessionId)) return prev
+      const nextActive = activeIds[0] ?? ''
+      fallbackSessionId = nextActive
+      return { ...prev, activeSessionId: nextActive }
+    })
+    if (fallbackSessionId) void this.ensureSessionLoadedAndStreaming(fallbackSessionId)
+  }
+
+  // ---- 新建会话弹窗与创建委托 ----
+
+  openNewSessionDialog = () => this.newSessionOps.openNewSessionDialog()
+  closeNewSessionDialog = () => this.newSessionOps.closeNewSessionDialog()
+  updateNewSessionDraft = (
     patch: Partial<Pick<NewSessionDialogState, 'pluginId' | 'cwd' | 'permissionPolicy' | 'options'>>,
-  ): void {
-    const pluginChanged = patch.pluginId !== undefined && patch.pluginId !== this.state.newSessionDialog.pluginId
-    const nextPlugin = pluginChanged ? this.state.plugins.find((p) => p.id === patch.pluginId) : undefined
-    this.setState((prev) => ({
-      ...prev,
-      newSessionDialog: {
-        ...prev.newSessionDialog,
-        ...patch,
-        probedOptions: pluginChanged ? (nextPlugin?.options ?? []) : prev.newSessionDialog.probedOptions,
-        options: pluginChanged
-          ? buildDefaultOptionsMap(nextPlugin?.options ?? [])
-          : (patch.options ?? prev.newSessionDialog.options),
-        error: '',
-      },
-    }))
-    if (pluginChanged && nextPlugin?.capabilities.configOptions) {
-      void this.probeNewSessionOptions(nextPlugin.id, this.state.newSessionDialog.cwd)
-    }
-  }
-
-  async probeNewSessionOptions(pluginId: string, cwd?: string): Promise<void> {
-    if (!pluginId) return
-    this.setState((prev) => ({
-      ...prev,
-      newSessionDialog: { ...prev.newSessionDialog, probingOptions: true, error: '' },
-    }))
-    try {
-      const res = await this.createClient().getPlugin(pluginId, {
-        probeOptions: true,
-        cwd: cwd?.trim() || undefined,
-      })
-      this.upsertPluginSummary(res.plugin)
-      this.setState((prev) => {
-        if (prev.newSessionDialog.pluginId !== pluginId) return prev
-        return {
-          ...prev,
-          newSessionDialog: {
-            ...prev.newSessionDialog,
-            probedOptions: res.options,
-            options: { ...buildDefaultOptionsMap(res.options), ...prev.newSessionDialog.options },
-            probingOptions: false,
-          },
-        }
-      })
-    } catch (error) {
-      const msg = storeErrorText(error, '探测插件选项失败')
-      this.setState((prev) => ({
-        ...prev,
-        newSessionDialog: { ...prev.newSessionDialog, probingOptions: false, error: msg },
-      }))
-    }
-  }
-
-  async createNewSession(): Promise<SessionDetail | null> {
-    const draft = this.state.newSessionDialog
-    if (!draft.pluginId.trim()) {
-      this.setState((prev) => ({
-        ...prev,
-        newSessionDialog: { ...prev.newSessionDialog, error: '请选择一个已启用的 Agent 插件' },
-      }))
-      return null
-    }
-    this.setState((prev) => ({ ...prev, newSessionDialog: { ...prev.newSessionDialog, creating: true, error: '' } }))
-    try {
-      const detail = await this.createClient().createSession({
-        plugin_id: draft.pluginId,
-        cwd: draft.cwd.trim() || '.',
-        permission_policy: draft.permissionPolicy,
-        options: draft.options,
-      })
-      const timeline = { ...createTimelineState(detail), historyLoaded: true }
-      const nextDesks = applyAddSessionToActiveDesk(this.state.desks, detail.record.id)
-      this.setState((prev) => ({
-        ...prev,
-        sessionsById: { ...prev.sessionsById, [detail.record.id]: timeline },
-        sessionOrder: [detail.record.id, ...prev.sessionOrder.filter((id) => id !== detail.record.id)],
-        activeSessionId: detail.record.id,
-        desks: nextDesks,
-        newSessionDialog: { ...defaultNewSessionDialog(), open: false },
-      }))
-      this.commitDesksPersistence(nextDesks)
-      this.attachSessionStream(detail.record.id, timeline.lastSeq)
-      this.notify('已创建新 Agent 会话', 'success')
-      return detail
-    } catch (error) {
-      const msg = storeErrorText(error, '创建会话失败')
-      this.setState((prev) => ({
-        ...prev,
-        newSessionDialog: { ...prev.newSessionDialog, creating: false, error: msg },
-      }))
-      return null
-    }
-  }
+  ) => this.newSessionOps.updateNewSessionDraft(patch)
+  probeNewSessionOptions = (pluginId: string, cwd?: string) =>
+    this.newSessionOps.probeNewSessionOptions(pluginId, cwd)
+  createNewSession = () => this.newSessionOps.createNewSession()
 
   async refreshSessions(): Promise<void> {
     try {
@@ -854,21 +804,29 @@ export class DeckStore {
     }
     this.closeStream(sessionId)
     const nextDesks = applyRemoveSessionFromAllDesks(this.state.desks, sessionId)
+    const remainingDeskIds = activeSessionDeskItemIds(nextDesks)
+    let fallbackSessionId = ''
     this.setState((prev) => {
       const { [sessionId]: _removed, ...restSessions } = prev.sessionsById
       const nextOrder = prev.sessionOrder.filter((id) => id !== sessionId)
       const nextUnread = new Set(prev.unreadCompletedIds)
       nextUnread.delete(sessionId)
+      const nextActive =
+        prev.activeSessionId === sessionId ? (remainingDeskIds[0] ?? '') : prev.activeSessionId
+      if (nextActive && nextActive !== prev.activeSessionId) {
+        fallbackSessionId = nextActive
+      }
       return {
         ...prev,
         sessionsById: restSessions,
         sessionOrder: nextOrder,
-        activeSessionId: prev.activeSessionId === sessionId ? (nextOrder[0] ?? '') : prev.activeSessionId,
+        activeSessionId: nextActive,
         unreadCompletedIds: nextUnread,
         desks: nextDesks,
       }
     })
     this.commitDesksPersistence(nextDesks)
+    if (fallbackSessionId) void this.ensureSessionLoadedAndStreaming(fallbackSessionId)
   }
 
   // ---- 对话发送、多模态附件、插话、中止、权限与结构化提问委托 ----
@@ -910,69 +868,39 @@ export class DeckStore {
     })
   }
 
-  selectDesk = (deskId: string) => this.mutateDesks((d) => applySelectDesk(d, deskId))
-  createDesk = () => this.mutateDesks(applyCreateDesk)
-  renameDesk = (deskId: string, name: string) => this.mutateDesks((d) => applyRenameDesk(d, deskId, name))
-  setDeskColor = (deskId: string, color: string) => this.mutateDesks((d) => applySetDeskColor(d, deskId, color))
-  reorderDesks = (fromId: string, toId: string) => this.mutateDesks((d) => applyReorderDesks(d, fromId, toId))
-  deleteDesk = (deskId: string) => this.mutateDesks((d) => applyDeleteDesk(d, deskId))
-  createGroup = () => this.mutateDesks(applyCreateGroup)
-  renameGroup = (groupId: string, name: string) => this.mutateDesks((d) => applyRenameGroup(d, groupId, name))
-  setGroupColor = (groupId: string, color: string) => this.mutateDesks((d) => applySetGroupColor(d, groupId, color))
-  toggleGroupCollapsed = (groupId: string) => this.mutateDesks((d) => applyToggleGroupCollapsed(d, groupId))
-  collapseAllGroups = () => this.mutateDesks(applyCollapseAllGroups)
-  dissolveGroup = (groupId: string) => this.mutateDesks((d) => applyDissolveGroup(d, groupId))
-  removeGroupWithSessions = (groupId: string) => this.mutateDesks((d) => applyRemoveGroupWithSessions(d, groupId))
-  moveGroupToDesk = (groupId: string, toDeskId: string) =>
-    this.mutateDesks((d) => applyMoveGroupToDesk(d, groupId, toDeskId))
-  moveUnit = (activeUnitId: string, overUnitId: string) =>
-    this.mutateDesks((d) => applyMoveUnit(d, activeUnitId, overUnitId))
+  selectDesk = (deskId: string) => this.sessionDesks.selectDesk(deskId)
+  createDesk = () => this.sessionDesks.createDesk()
+  renameDesk = (deskId: string, name: string) => this.sessionDesks.renameDesk(deskId, name)
+  setDeskColor = (deskId: string, color: string) => this.sessionDesks.setDeskColor(deskId, color)
+  reorderDesks = (fromId: string, toId: string) => this.sessionDesks.reorderDesks(fromId, toId)
+  deleteDesk = (deskId: string) => this.sessionDesks.deleteDesk(deskId)
+  createGroup = () => this.sessionDesks.createGroup()
+  renameGroup = (groupId: string, name: string) => this.sessionDesks.renameGroup(groupId, name)
+  setGroupColor = (groupId: string, color: string) => this.sessionDesks.setGroupColor(groupId, color)
+  toggleGroupCollapsed = (groupId: string) => this.sessionDesks.toggleGroupCollapsed(groupId)
+  collapseAllGroups = () => this.sessionDesks.collapseAllGroups()
+  dissolveGroup = (groupId: string) => this.sessionDesks.dissolveGroup(groupId)
+  removeGroupWithSessions = (groupId: string) => this.sessionDesks.removeGroupWithItems(groupId)
+  moveGroupToDesk = (groupId: string, toDeskId: string) => this.sessionDesks.moveGroupToDesk(groupId, toDeskId)
+  moveUnit = (activeUnitId: string, overUnitId: string) => this.sessionDesks.moveUnit(activeUnitId, overUnitId)
   moveUnitToGroupEnd = (activeUnitId: string, groupId: string) =>
-    this.mutateDesks((d) => applyMoveUnitToGroupEnd(d, activeUnitId, groupId))
+    this.sessionDesks.moveUnitToGroupEnd(activeUnitId, groupId)
   toggleSidebar = () => this.mutateDesks(applyToggleSidebar)
   setSidebarWidth = (width: number) => this.mutateDesks((d) => applySetSidebarWidth(d, width))
   setSettingsNavOrder = (order: readonly string[]) =>
     this.mutateDesks((d) => applySetSettingsNavOrder(d, order))
 
-  // ---- 图片与 Mermaid 弹窗状态 ----
+  // ---- 图片与 Mermaid 弹窗状态委托 ----
 
-  openImageViewer = (items: readonly ImageViewerItem[], index: number): void => {
-    if (items.length === 0) return
-    this.setState((prev) => ({
-      ...prev,
-      imageViewer: { open: true, items: [...items], index: Math.max(0, Math.min(items.length - 1, index)) },
-    }))
-  }
-
-  closeImageViewer = (): void => {
-    this.setState((prev) => ({ ...prev, imageViewer: { ...prev.imageViewer, open: false } }))
-  }
-
-  setImageViewerIndex = (index: number): void => {
-    this.setState((prev) => ({ ...prev, imageViewer: { ...prev.imageViewer, index } }))
-  }
-
-  openMermaidViewer = (items: readonly MermaidViewerItem[], index: number): void => {
-    if (items.length === 0) return
-    this.setState((prev) => ({
-      ...prev,
-      mermaidViewer: { open: true, items: [...items], index: Math.max(0, Math.min(items.length - 1, index)) },
-    }))
-  }
-
-  openMermaidFromBlock = (block: HTMLElement): void => {
-    const svg = block.querySelector('svg')?.outerHTML || ''
-    if (!svg) return
-    this.openMermaidViewer([{ svg }], 0)
-  }
-
-  closeMermaidViewer = (): void => {
-    this.setState((prev) => ({ ...prev, mermaidViewer: { ...prev.mermaidViewer, open: false } }))
-  }
-
-  setMermaidViewerIndex = (index: number): void => {
-    this.setState((prev) => ({ ...prev, mermaidViewer: { ...prev.mermaidViewer, index } }))
-  }
+  openImageViewer = (items: readonly ImageViewerItem[], index: number) =>
+    this.mediaViewerOps.openImageViewer(items, index)
+  closeImageViewer = () => this.mediaViewerOps.closeImageViewer()
+  setImageViewerIndex = (index: number) => this.mediaViewerOps.setImageViewerIndex(index)
+  openMermaidViewer = (items: readonly MermaidViewerItem[], index: number) =>
+    this.mediaViewerOps.openMermaidViewer(items, index)
+  openMermaidFromBlock = (block: HTMLElement) => this.mediaViewerOps.openMermaidFromBlock(block)
+  closeMermaidViewer = () => this.mediaViewerOps.closeMermaidViewer()
+  setMermaidViewerIndex = (index: number) => this.mediaViewerOps.setMermaidViewerIndex(index)
 }
 
 export function createDeckStore(options: DeckStoreOptions = {}): DeckStore {

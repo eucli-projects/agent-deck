@@ -14,6 +14,7 @@ const SWATCH_PX = 20
 
 export function DeskGroupTagMenu(props: {
   state: DeskGroupTagMenuState
+  itemLabel?: string
   otherDesks?: readonly DeskSpaceSummary[]
   onClose: () => void
   onRename: (group: DeskGroupView) => void
@@ -24,6 +25,7 @@ export function DeskGroupTagMenu(props: {
 }) {
   const {
     state,
+    itemLabel = '会话',
     otherDesks = [],
     onClose,
     onRename,
@@ -142,7 +144,7 @@ export function DeskGroupTagMenu(props: {
         }}
         sx={{ fontSize: 13, color: 'error.main' }}
       >
-        连同组内会话移出桌面
+        连同组内{itemLabel}移出桌面
       </MenuItem>
     </DependableMenu>
   )
@@ -207,10 +209,11 @@ export function DeskGroupTagRenameDialog(props: {
 
 export function DeskGroupTagRemoveDialog(props: {
   plan: DeskGroupDisbandPlan | null
+  itemLabel?: string
   onClose: () => void
   onConfirm: (groupId: string) => void
 }) {
-  const { plan, onClose, onConfirm } = props
+  const { plan, itemLabel = '会话', onClose, onConfirm } = props
   return (
     <DependableDialog open={Boolean(plan)} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle>移出桌面？</DialogTitle>
@@ -218,8 +221,8 @@ export function DeskGroupTagRemoveDialog(props: {
         <Box sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.8 }}>
           分组「{plan?.groupName || ''}」会从工作桌面移除。
           {plan && plan.leavingSessions > 0
-            ? `里面的 ${plan.leavingSessions} 条会话也会一起移出，不会留在桌面上。`
-            : '分组里没有会话，不会带走任何东西。'}
+            ? `里面的 ${plan.leavingSessions} 条${itemLabel}也会一起移出桌面（不会删除原${itemLabel}记录）。`
+            : `分组里没有${itemLabel}，不会带走任何东西。`}
         </Box>
       </DialogContent>
       <DialogActions>

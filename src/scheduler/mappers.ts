@@ -3,9 +3,7 @@
 import type { ComposerImageAttachment } from '../ui/composer/types'
 import {
   DEFAULT_DESK_ID,
-  addDeskSession,
   defaultDeskSpaces,
-  deskAllSessionIds,
   normalizeDeskColor,
   sanitizeDeskName,
 } from '../ui/desk/model'
@@ -308,54 +306,6 @@ export function normalizePersistedDesks(raw: unknown): PersistedDesksState {
     sidebarWidth,
     settingsNavOrder,
   }
-}
-
-export function reconcileSpaceCollectionWithIds(
-  collection: DeskSpaceCollection,
-  itemIds: readonly string[],
-): DeskSpaceCollection {
-  const known = new Set<string>()
-  for (const desk of collection.spaces.desks) {
-    for (const id of deskAllSessionIds(desk)) known.add(id)
-  }
-  const missing = itemIds.filter((id) => id && !known.has(id))
-  if (missing.length === 0) return collection
-
-  const targetId = collection.spaces.desks.some((d) => d.id === collection.activeDeskId)
-    ? collection.activeDeskId
-    : collection.spaces.desks[0].id
-
-  const desks = collection.spaces.desks.map((desk) => {
-    if (desk.id !== targetId) return desk
-    let updated = desk
-    for (const id of missing) {
-      const nextBoard = addDeskSession(updated, id)
-      updated = { ...updated, items: nextBoard.items }
-    }
-    return updated
-  })
-  return { ...collection, spaces: { desks } }
-}
-
-export function reconcileDesksWithSessions(
-  desksState: PersistedDesksState,
-  sessionIds: readonly string[],
-): PersistedDesksState {
-  const reconciled = reconcileSpaceCollectionWithIds(
-    { activeDeskId: desksState.activeDeskId, spaces: desksState.spaces },
-    sessionIds,
-  )
-  if (reconciled.spaces === desksState.spaces) return desksState
-  return { ...desksState, spaces: reconciled.spaces }
-}
-
-export function reconcileWorkflowDesksWithIds(
-  desksState: PersistedDesksState,
-  workflowIds: readonly string[],
-): PersistedDesksState {
-  const reconciled = reconcileSpaceCollectionWithIds(desksState.workflowSpaces, workflowIds)
-  if (reconciled === desksState.workflowSpaces) return desksState
-  return { ...desksState, workflowSpaces: reconciled }
 }
 
 export function mapWorkflowToDeskView(
