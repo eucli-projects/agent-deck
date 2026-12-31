@@ -43,6 +43,7 @@ import { createKeyOps, type KeyOpsController } from './keyOps'
 import { createMediaViewerOps, type MediaViewerController } from './mediaViewerOps'
 import { createNewSessionOps, type NewSessionOpsController } from './newSessionOps'
 import { createPluginOps, type PluginOpsController } from './pluginOps'
+import { createProcessOps, type ProcessOpsController } from './processOps'
 import {
   createSessionInteractionOps,
   type SessionInteractionController,
@@ -81,6 +82,7 @@ export class DeckStore {
   private readonly pluginOps: PluginOpsController
   private readonly keyOps: KeyOpsController
   private readonly workflowOps: WorkflowOpsController
+  private readonly processOps: ProcessOpsController
   private readonly interactionOps: SessionInteractionController
   private readonly mediaViewerOps: MediaViewerController
   private readonly newSessionOps: NewSessionOpsController
@@ -119,7 +121,22 @@ export class DeckStore {
       setState: (updater) => this.setState(updater),
       createClient: () => this.createClient(),
       attachSessionStream: (sid, afterSeq) => this.attachSessionStream(sid, afterSeq),
+      closeSessionStream: (sid) => this.closeStream(sid),
+      onAfterPromptAccepted: () => {
+        void this.processOps.refreshProcesses({ silent: true })
+      },
       notify: (msg, kind) => this.notify(msg, kind),
+    })
+
+    this.processOps = createProcessOps({
+      getState: () => this.state,
+      setState: (updater) => this.setState(updater),
+      createClient: () => this.createClient(),
+      isDisposed: () => this.disposed,
+      notify: (msg, kind) => this.notify(msg, kind),
+      onAfterProcessStopped: async () => {
+        await Promise.all([this.refreshSessions(), this.refreshPlugins({ silent: true })])
+      },
     })
 
     this.keyOps = createKeyOps({
@@ -354,6 +371,7 @@ export class DeckStore {
     if (this.state.activeSessionId) {
       await this.ensureSessionLoadedAndStreaming(this.state.activeSessionId)
     }
+    void this.processOps.refreshProcesses({ silent: true })
     this.notify('调度服务端连接测试通过', 'success')
     return true
   }
@@ -424,6 +442,7 @@ export class DeckStore {
         await this.ensureSessionLoadedAndStreaming(this.state.activeSessionId)
       }
       void this.workflowOps.refreshWorkflows({ silent: true })
+      void this.processOps.refreshProcesses({ silent: true })
       return true
     } catch (error) {
       if (gen !== this.connectionGeneration || this.disposed) return false
@@ -518,6 +537,11 @@ export class DeckStore {
   createKey = (params: CreateApiKeyParams) => this.keyOps.createKey(params)
   revokeKey = (keyId: string) => this.keyOps.revokeKey(keyId)
   dismissCreatedKeySecret = () => this.keyOps.dismissCreatedKeySecret()
+
+  refreshProcesses = (options?: { silent?: boolean }) => this.processOps.refreshProcesses(options)
+  stopPluginHost = (pluginId: string) => this.processOps.stopPluginHost(pluginId)
+  stopManagedProcess = (pluginId: string, processId: string) =>
+    this.processOps.stopManagedProcess(pluginId, processId)
 
   refreshWorkflows = (options?: { silent?: boolean }) => this.workflowOps.refreshWorkflows(options)
   selectWorkflow = (workflowId: string) => this.workflowOps.selectWorkflow(workflowId)

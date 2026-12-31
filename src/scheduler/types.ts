@@ -570,6 +570,48 @@ export type StorePluginsResponse = {
   plugins: EnrichedStorePlugin[]
 }
 
+export type ManagedProcessKind = 'shared' | 'session'
+
+export type ManagedProcessSummary = {
+  process_id: string
+  kind: ManagedProcessKind
+  pid?: number | null
+  memory_bytes?: number | null
+  command: string
+  cwd?: string | null
+  session_ids: string[]
+  started_at: string
+}
+
+export type PluginProcessGroup = {
+  plugin_id: string
+  plugin_name: string
+  running: boolean
+  host_pid?: number | null
+  host_memory_bytes?: number | null
+  host_started_at?: string | null
+  processes: ManagedProcessSummary[]
+}
+
+export type ProcessListResponse = {
+  plugins: PluginProcessGroup[]
+  total_host_processes: number
+  total_agent_processes: number
+  total_memory_bytes: number
+}
+
+export type StopPluginHostResponse = {
+  stopped: boolean
+  plugin_id: string
+  closed_session_ids: string[]
+}
+
+export type StopManagedProcessResponse = {
+  stopped: boolean
+  plugin_id: string
+  process_id: string
+}
+
 // 视窗本地持久化偏好（存于 Go 侧车 settings.json 的 desks 可选字段）
 export type DeskSpaceCollection = {
   activeDeskId: string
