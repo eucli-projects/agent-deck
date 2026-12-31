@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { Box, Button, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, TextField, Typography } from '@mui/material'
+import { Box, Button, DialogContent, DialogTitle, Divider, IconButton, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import CloseIcon from '@mui/icons-material/Close'
 import { DependableDialog, DependableMenu } from '../components/DependableOverlay'
 import { DESK_GROUP_NAME_MAX, DESK_GROUP_PRESET_COLORS } from './model'
 import type { DeskGroupDisbandPlan, DeskGroupView, DeskSpaceSummary } from './types'
@@ -167,7 +168,17 @@ function DeskGroupTagRenameForm(props: {
 
   return (
     <>
-      <DialogTitle>重命名分组</DialogTitle>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 16.5, flex: 1 }}>
+          重命名分组
+        </Typography>
+        <Button size="small" variant="contained" onClick={submit} disabled={!trimmed}>
+          保存
+        </Button>
+        <IconButton size="small" aria-label="关闭" onClick={onClose}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
       <DialogContent>
         <TextField
           autoFocus
@@ -184,12 +195,6 @@ function DeskGroupTagRenameForm(props: {
           }}
         />
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" onClick={submit} disabled={!trimmed}>
-          保存
-        </Button>
-      </DialogActions>
     </>
   )
 }
@@ -216,7 +221,14 @@ export function DeskGroupTagRemoveDialog(props: {
   const { plan, itemLabel = '会话', onClose, onConfirm } = props
   return (
     <DependableDialog open={Boolean(plan)} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>移出桌面？</DialogTitle>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 16.5, flex: 1 }}>
+          移出桌面？
+        </Typography>
+        <IconButton size="small" aria-label="关闭" onClick={onClose}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
       <DialogContent>
         <Box sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.8 }}>
           分组「{plan?.groupName || ''}」会从工作桌面移除。
@@ -224,21 +236,22 @@ export function DeskGroupTagRemoveDialog(props: {
             ? `里面的 ${plan.leavingSessions} 条${itemLabel}也会一起移出桌面（不会删除原${itemLabel}记录）。`
             : `分组里没有${itemLabel}，不会带走任何东西。`}
         </Box>
+        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 2 }}>
+          <Button size="small" onClick={onClose}>取消</Button>
+          <Button
+            size="small"
+            color="error"
+            variant="contained"
+            onClick={() => {
+              if (!plan) return
+              onConfirm(plan.groupId)
+              onClose()
+            }}
+          >
+            移出
+          </Button>
+        </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>取消</Button>
-        <Button
-          color="error"
-          variant="contained"
-          onClick={() => {
-            if (!plan) return
-            onConfirm(plan.groupId)
-            onClose()
-          }}
-        >
-          移出
-        </Button>
-      </DialogActions>
     </DependableDialog>
   )
 }

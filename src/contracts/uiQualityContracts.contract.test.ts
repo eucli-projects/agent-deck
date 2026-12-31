@@ -286,4 +286,27 @@ describe('UI 质量与缺陷防回归静态契约', () => {
     const topBarText = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/workspace/DeckTopBar.tsx'), 'utf8')
     expect(topBarText).not.toContain('ConnectionStatusBadge')
   })
+
+  it('全仓所有模态窗严禁渲染 DialogActions 底部栏，保持视野开阔统一', () => {
+    const targets = [
+      ...walkTsxFiles(path.join(REPO_ROOT, 'src/ui')),
+      ...walkTsxFiles(path.join(REPO_ROOT, 'src/app')),
+      path.join(REPO_ROOT, 'src/App.tsx'),
+    ]
+    const violations: string[] = []
+    for (const full of targets) {
+      const rel = path.relative(REPO_ROOT, full).replace(/\\/g, '/')
+      const sf = ts.createSourceFile(full, fs.readFileSync(full, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+      const visit = (node: ts.Node) => {
+        if (ts.isImportSpecifier(node) && (node.propertyName ?? node.name).text === 'DialogActions') {
+          violations.push(`${rel}: imports DialogActions`)
+        } else if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && jsxTagName(node) === 'DialogActions') {
+          violations.push(`${rel}: renders <DialogActions>`)
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(sf)
+    }
+    expect(violations).toEqual([])
+  })
 })

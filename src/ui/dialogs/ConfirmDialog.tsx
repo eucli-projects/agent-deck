@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { Button, DialogActions, DialogContent, DialogTitle, Typography } from '@mui/material'
+import { Button, DialogContent, DialogTitle, IconButton, Stack, Typography } from '@mui/material'
+import CloseIcon from '@mui/icons-material/Close'
 import { DependableDialog } from '../components/DependableOverlay'
 
 export type ConfirmDialogTone = 'primary' | 'warning' | 'error'
@@ -17,7 +18,7 @@ export type ConfirmDialogProps = {
   onConfirm: () => void
 }
 
-// 通用确认弹窗：完全通过纯 props 驱动，零外部业务控制器耦合。
+// 通用确认弹窗：完全通过纯 props 驱动，零外部业务控制器耦合，无底部栏。
 export const ConfirmDialog = React.memo(
   function ConfirmDialog(props: ConfirmDialogProps) {
     const {
@@ -35,8 +36,15 @@ export const ConfirmDialog = React.memo(
 
     return (
       <DependableDialog open={open} onClose={onCancel} fullWidth maxWidth="xs">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogContent dividers>
+        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+          <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 16.5, minWidth: 0 }}>
+            {title}
+          </Typography>
+          <IconButton size="small" aria-label="关闭" onClick={onCancel} sx={{ flexShrink: 0 }}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </DialogTitle>
+        <DialogContent>
           {description ? (
             typeof description === 'string' ? (
               <Typography variant="body2">{description}</Typography>
@@ -53,13 +61,15 @@ export const ConfirmDialog = React.memo(
               detail
             )
           ) : null}
+          <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 2 }}>
+            <Button size="small" onClick={onCancel}>
+              {cancelLabel}
+            </Button>
+            <Button size="small" color={tone} variant="contained" disabled={confirmDisabled} onClick={onConfirm}>
+              {confirmLabel}
+            </Button>
+          </Stack>
         </DialogContent>
-        <DialogActions>
-          <Button onClick={onCancel}>{cancelLabel}</Button>
-          <Button color={tone} variant="contained" disabled={confirmDisabled} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
-        </DialogActions>
       </DependableDialog>
     )
   },

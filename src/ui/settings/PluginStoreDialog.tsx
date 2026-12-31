@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   CircularProgress,
-  DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -396,13 +395,6 @@ export function PluginStoreDialog(props: PluginStoreDialogProps) {
           )}
         </Stack>
       </DialogContent>
-
-      <DialogActions>
-        <Typography variant="caption" sx={{ mr: 'auto', pl: 1, color: 'var(--deck-text-muted)' }}>
-          安装与原子激活在调度服务端后台执行，进入版本切换阶段前可随时取消。
-        </Typography>
-        <Button onClick={onClose}>关闭</Button>
-      </DialogActions>
     </DependableDialog>
   )
 }

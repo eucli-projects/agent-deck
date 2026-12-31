@@ -5,11 +5,11 @@ import {
   Box,
   Button,
   CircularProgress,
-  DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
   FormControlLabel,
+  IconButton,
   InputLabel,
   MenuItem,
   Select,
@@ -19,6 +19,7 @@ import {
   Typography,
 } from '@mui/material'
 import AddCommentOutlinedIcon from '@mui/icons-material/AddCommentOutlined'
+import CloseIcon from '@mui/icons-material/Close'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import StorefrontIcon from '@mui/icons-material/Storefront'
 import type { NewSessionDialogState } from '../scheduler/storeTypes'
@@ -197,9 +198,15 @@ export function NewSessionDialog(props: NewSessionDialogProps) {
       <Box component="form" noValidate onSubmit={handleFormSubmit} data-testid="new-session-dialog">
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <AddCommentOutlinedIcon fontSize="small" />
-          <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 17 }}>
+          <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 17, flex: 1 }}>
             新建 Agent 会话
           </Typography>
+          <Button type="submit" size="small" variant="contained" disabled={!canCreate}>
+            {state.creating ? '创建中…' : '创建会话'}
+          </Button>
+          <IconButton size="small" aria-label="关闭新建会话" disabled={state.creating} onClick={onClose}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
         </DialogTitle>
 
         <DialogContent>
@@ -320,15 +327,6 @@ export function NewSessionDialog(props: NewSessionDialogProps) {
             ) : null}
           </Stack>
         </DialogContent>
-
-        <DialogActions>
-          <Button onClick={onClose} disabled={state.creating}>
-            取消
-          </Button>
-          <Button type="submit" variant="contained" disabled={!canCreate}>
-            {state.creating ? '创建中…' : '创建会话'}
-          </Button>
-        </DialogActions>
       </Box>
     </DependableDialog>
   )
