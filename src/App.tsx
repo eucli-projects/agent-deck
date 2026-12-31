@@ -26,6 +26,7 @@ import {
   SidebarEmptyLibraryAction,
   SidebarHeaderActions,
   TopbarNavHistoryControls,
+  TopbarProcessMonitorButton,
   TopbarWorkflowGalleryButton,
   WorkflowSidebarHeaderActions,
 } from './app/WorkspaceChrome'
@@ -39,11 +40,12 @@ import { copyTextToClipboard } from './render/copy'
 import { createDefaultRenderCapabilities } from './render/types'
 import { createUnifiedAssistantRenderEngine } from './render/unified/engine'
 import { activeWorkflowDeskItemIds } from './scheduler/deskActions'
-import { mapPluginSummaryToView } from './scheduler/mappers'
+import { deriveSessionTitle, mapPluginSummaryToView } from './scheduler/mappers'
 import { OverlayScrollbarViewport } from './scrollbar'
 import { ThemeStyle, resolveColorThemePreview } from './theme'
 import { DeskSidebarPanel } from './ui/desk'
 import { RecordLibraryDialog } from './ui/library'
+import { ProcessMonitorDialog } from './ui/processes'
 import { PluginStoreDialog } from './ui/settings/PluginStoreDialog'
 import { createDeckMuiTheme } from './ui/theme/deckMuiTheme'
 import { WorkflowAssetGalleryPage, WorkflowWorkbench } from './ui/workflows'
@@ -62,6 +64,9 @@ function TopbarRightActionsSlot(props: {
   workflowTotalCount: number
   offDeskWorkflowCount: number
   onToggleWorkflowGallery: () => void
+  runningProcessCount: number
+  processMonitorDisabled: boolean
+  onOpenProcessMonitor: () => void
   overrideBadge: ReturnType<typeof buildTopbarOverrideBadge>
   onOpenOverview: () => void
 }) {
@@ -78,6 +83,11 @@ function TopbarRightActionsSlot(props: {
         totalCount={props.workflowTotalCount}
         offDeskCount={props.offDeskWorkflowCount}
         onClick={props.onToggleWorkflowGallery}
+      />
+      <TopbarProcessMonitorButton
+        runningCount={props.runningProcessCount}
+        disabled={props.processMonitorDisabled}
+        onClick={props.onOpenProcessMonitor}
       />
       {props.overrideBadge ? (
         <TopbarOverrideBadgeButton
@@ -114,6 +124,7 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const nav = useDeckNavigation(store)
   const [sidebarResizing, setSidebarResizing] = React.useState(false)
   const [sessionHistoryOpen, setSessionHistoryOpen] = React.useState(false)
+  const [processMonitorOpen, setProcessMonitorOpen] = React.useState(false)
   const zipInputRef = React.useRef<HTMLInputElement | null>(null)
   const currentNav = nav.current
   const settingsOpen = currentNav.kind === 'settings'
@@ -236,6 +247,19 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
     setSessionHistoryOpen(true)
     if (snap.health.status === 'connected') void store.refreshSessions()
   }, [snap.health.status, store])
+  const openProcessMonitor = React.useCallback(() => {
+    setProcessMonitorOpen(true)
+    if (snap.health.status === 'connected') void store.refreshProcesses()
+  }, [snap.health.status, store])
+  const sessionTitlesById = React.useMemo(() => {
+    const out: Record<string, string> = {}
+    for (const [sid, timeline] of Object.entries(snap.sessionsById)) {
+      out[sid] = deriveSessionTitle(timeline)
+    }
+    return out
+  }, [snap.sessionsById])
+  const runningProcessCount =
+    snap.processTotals.hostProcesses + snap.processTotals.agentProcesses
   const handleCloseSessionFromDesk = React.useCallback(
     (sessionId: string) => {
       store.closeSessionFromActiveDesk(sessionId)
@@ -371,6 +395,9 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
                   workflowTotalCount={snap.workflows.length}
                   offDeskWorkflowCount={offDeskWorkflowCount}
                   onToggleWorkflowGallery={nav.toggleWorkflowGallery}
+                  runningProcessCount={runningProcessCount}
+                  processMonitorDisabled={snap.health.status !== 'connected'}
+                  onOpenProcessMonitor={openProcessMonitor}
                   overrideBadge={overrideBadge}
                   onOpenOverview={() => nav.openSettingsAt('overview')}
                 />
@@ -596,6 +623,24 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
             }}
             overlays={
               <>
+                <ProcessMonitorDialog
+                  open={processMonitorOpen}
+                  connected={snap.health.status === 'connected'}
+                  groups={snap.processGroups}
+                  totals={snap.processTotals}
+                  loading={snap.processesLoading}
+                  error={snap.processesError}
+                  stoppingKeys={snap.stoppingProcessKeys}
+                  sessionTitlesById={sessionTitlesById}
+                  onClose={() => setProcessMonitorOpen(false)}
+                  onRefresh={() => void store.refreshProcesses()}
+                  onStopPluginHost={(pid) => store.stopPluginHost(pid)}
+                  onStopManagedProcess={(pid, procId) => store.stopManagedProcess(pid, procId)}
+                  onOpenSession={(sid) => {
+                    nav.navigateTo({ kind: 'chat', sessionId: sid })
+                    void store.openSessionFromHistory(sid)
+                  }}
+                />
                 <RecordLibraryDialog
                   open={sessionHistoryOpen}
                   kind="session"

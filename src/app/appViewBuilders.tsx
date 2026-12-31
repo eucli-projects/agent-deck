@@ -214,6 +214,9 @@ export function buildComposerProps(args: {
   const sid = activeSession.sessionId
   const running = isSessionRunning(activeSession.snapshot.state)
   const terminal = isSessionTerminal(activeSession.snapshot.state)
+  const canAutoResume =
+    activeSession.snapshot.state === 'stopped' && (activePlugin?.capabilities.resume ?? true)
+  const composerDisabled = (terminal && !canAutoResume) || snap.health.status !== 'connected'
   return {
     value: snap.draftBySessionId[sid] ?? '',
     onChange: (next) => store.setComposerDraft(sid, next),
@@ -221,7 +224,7 @@ export function buildComposerProps(args: {
     onStop: () => void store.cancelActiveTurn(sid),
     running,
     canInterject: activePlugin?.capabilities.steering ?? true,
-    disabled: terminal || snap.health.status !== 'connected',
+    disabled: composerDisabled,
     sending: snap.sendingSessionIds.has(sid),
     surfaceOpacity,
     surfaceBlur,
@@ -234,18 +237,12 @@ export function buildComposerProps(args: {
     interjections: snap.interjectionsBySessionId[sid] ?? [],
     onRemoveInterjection: (id) => store.removeInterjection(sid, id),
     onClearInterjections: () => store.clearInterjections(sid),
-    topSlot: (
-      <SessionComposerTopSlot
-        timeline={activeSession}
-        plugin={activePlugin}
-        onResume={(id) => void store.resumeSession(id)}
-      />
-    ),
+    topSlot: <SessionComposerTopSlot timeline={activeSession} plugin={activePlugin} />,
     toolbarStart: (
       <SessionComposerToolbarStart
         timeline={activeSession}
         plugin={activePlugin}
-        controlsDisabled={terminal || snap.health.status !== 'connected'}
+        controlsDisabled={composerDisabled}
         updating={snap.updatingSessionIds.has(sid)}
         onUpdateSession={(patch) => store.updateSessionConfig(sid, patch)}
       />

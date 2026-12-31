@@ -19,6 +19,7 @@ import {
   type OptionDescriptor,
   type PermissionPolicy,
   type PersistedDesksState,
+  type PluginProcessGroup,
   type PluginSummary,
   type SchedulerConnectionConfig,
   type WorkflowDefinition,
@@ -91,6 +92,11 @@ export type DeckStoreSnapshot = {
   unreadWorkflowRunIds: ReadonlySet<string>
   startingRunWorkflowId: string
   cancellingRunId: string
+  processGroups: PluginProcessGroup[]
+  processTotals: { hostProcesses: number; agentProcesses: number; memoryBytes: number }
+  processesLoading: boolean
+  processesError: string
+  stoppingProcessKeys: ReadonlySet<string>
   imageViewer: { open: boolean; items: ImageViewerItem[]; index: number }
   mermaidViewer: { open: boolean; items: MermaidViewerItem[]; index: number }
 }
@@ -190,6 +196,11 @@ export function createInitialDeckSnapshot(options: DeckStoreOptions): DeckStoreS
     unreadWorkflowRunIds: new Set<string>(),
     startingRunWorkflowId: '',
     cancellingRunId: '',
+    processGroups: [],
+    processTotals: { hostProcesses: 0, agentProcesses: 0, memoryBytes: 0 },
+    processesLoading: false,
+    processesError: '',
+    stoppingProcessKeys: new Set<string>(),
     imageViewer: { open: false, items: [], index: 0 },
     mermaidViewer: { open: false, items: [], index: 0 },
   }

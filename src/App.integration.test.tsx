@@ -1288,4 +1288,230 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
     expect(host!.querySelector('[data-testid="workflow-asset-gallery-page"]')).toBeTruthy()
     expect(wfTab.getAttribute('aria-selected')).toBe('true')
   })
+
+  it('已停止的可恢复会话不展示手动恢复横幅并允许直接发消息续聊，顶栏运行进程弹窗可查看共享单进程并经二次确认关停', async () => {
+    const promptCalls: unknown[] = []
+    const stopProcessCalls: unknown[] = []
+    let processesOpen = true
+
+    const antigravityPlugin: PluginSummary = {
+      id: 'antigravity',
+      name: 'Antigravity Native ACP Plugin',
+      description: 'AGY',
+      version: '0.2.0',
+      enabled: true,
+      running: true,
+      health: { status: 'ready' },
+      capabilities: {
+        resume: true,
+        multimodalImage: true,
+        steering: false,
+        elicitation: false,
+        configOptions: true,
+        commands: true,
+        plan: true,
+        usage: true,
+      },
+      options: [],
+      user_config: {},
+    }
+
+    const stoppedSession: SessionDetail = {
+      record: {
+        id: 'sess-stopped-agy',
+        plugin_id: 'antigravity',
+        cwd: '/repo/agy',
+        state: 'stopped',
+        options: {},
+        permission_policy: 'manual',
+        idle_ttl_secs: 0,
+        last_seq: 2,
+        created_at: '2026-12-31T08:00:00Z',
+        updated_at: '2026-12-31T08:05:00Z',
+        last_activity_at: '2026-12-31T08:05:00Z',
+      },
+      snapshot: {
+        state: 'stopped',
+        last_seq: 2,
+        assistant_chars: 0,
+        assistant_text_preview: '',
+        active_tools: [],
+        plan: [],
+        pending_permissions: [],
+        pending_elicitation: null,
+        options: [],
+        usage: {},
+        last_error: null,
+      },
+      queued_prompts: 0,
+    }
+
+    const processPayload = () => ({
+      plugins: processesOpen
+        ? [
+            {
+              plugin_id: 'antigravity',
+              plugin_name: 'Antigravity Native ACP Plugin',
+              running: true,
+              host_pid: 7001,
+              host_memory_bytes: 24 * 1024 * 1024,
+              host_started_at: '2026-12-31T08:00:00Z',
+              processes: [
+                {
+                  process_id: 'shared:default',
+                  kind: 'shared',
+                  pid: 7002,
+                  memory_bytes: 280 * 1024 * 1024,
+                  command: 'agy acp',
+                  cwd: '/repo/agy',
+                  session_ids: ['sess-stopped-agy'],
+                  started_at: '2026-12-31T08:00:05Z',
+                },
+              ],
+            },
+          ]
+        : [],
+      total_host_processes: processesOpen ? 1 : 0,
+      total_agent_processes: processesOpen ? 1 : 0,
+      total_memory_bytes: processesOpen ? 304 * 1024 * 1024 : 0,
+    })
+
+    const routes: Array<{
+      match: (m: string, p: string) => boolean
+      run: (body?: unknown) => Response
+    }> = [
+      {
+        match: (_m, p) => p === '/health',
+        run: () =>
+          jsonRes({
+            status: 'ok',
+            service: 'eucli-agent-scheduler',
+            version: '0.7.0',
+            active_sessions: 1,
+            installed_plugins: 1,
+          }),
+      },
+      { match: (m, p) => m === 'GET' && p === '/v1/plugins', run: () => jsonRes({ plugins: [antigravityPlugin] }) },
+      { match: (m, p) => m === 'GET' && p === '/v1/sessions', run: () => jsonRes({ sessions: [stoppedSession] }) },
+      { match: (m, p) => m === 'GET' && p === '/v1/workflows', run: () => jsonRes({ workflows: [] }) },
+      { match: (m, p) => m === 'GET' && p === '/v1/processes', run: () => jsonRes(processPayload()) },
+      { match: (_m, p) => p === '/v1/sessions/sess-stopped-agy/events', run: () => jsonRes({ events: [] }) },
+      {
+        match: (_m, p) => p === '/v1/sessions/sess-stopped-agy/prompts',
+        run: (body) => {
+          promptCalls.push(body)
+          return jsonRes({ turn: 2, queued: false, position: 0 }, 202)
+        },
+      },
+      {
+        match: (_m, p) => p === '/v1/sessions/sess-stopped-agy/stream',
+        run: () => new Response(new ReadableStream(), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+      },
+      {
+        match: (m, p) => m === 'POST' && p === '/v1/plugins/antigravity/processes/stop',
+        run: (body) => {
+          stopProcessCalls.push(body)
+          processesOpen = false
+          return jsonRes({ stopped: true, plugin_id: 'antigravity', process_id: 'shared:default' })
+        },
+      },
+    ]
+
+    const fetchImpl: typeof fetch = vi.fn(async (input, init) => {
+      const parsed = new URL(String(input))
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined
+      const hit = routes.find((r) => r.match(method, parsed.pathname))
+      return hit ? hit.run(body) : jsonRes({ error: { code: 'not_found', message: parsed.pathname } }, 404)
+    })
+
+    store = createDeckStore({
+      initialConnection: { url: 'http://127.0.0.1:9380', apiKey: 'k' },
+      initialDesks: {
+        activeDeskId: 'desk-default',
+        spaces: {
+          desks: [
+            {
+              id: 'desk-default',
+              name: '默认桌面',
+              color: '#5b8def',
+              items: [{ type: 'session', sessionId: 'sess-stopped-agy' }],
+            },
+          ],
+        },
+      },
+      fetchImpl,
+    })
+    await store.connectAndSync({ silent: true })
+
+    act(() => {
+      root!.render(
+        <ToastProvider>
+          <AgentDeckApp
+            store={store!}
+            launchInfo={{ launched: false, standalone: true, mode: 'standalone', overrides: [] }}
+            initialCommand={null}
+            runtimeCommand={null}
+            status={null}
+            sidecarHealth={{ ok: true, dataVersion: 1 }}
+            sidecarClient={null}
+            phase="ready"
+            busy={false}
+            connectionError={null}
+            tauriRuntime={false}
+            themeSettings={defaultColorThemeSettings()}
+            themeDraft={null}
+            wallpaperSettings={defaultWallpaperSettings()}
+            onThemeDraftChange={vi.fn()}
+            onCommitThemeSettings={vi.fn()}
+            onPreviewWallpaperSettings={vi.fn()}
+            onCommitWallpaperSettings={vi.fn()}
+            onPickDataDir={vi.fn()}
+            onRestartBackend={vi.fn()}
+            onDismissConnectionError={vi.fn()}
+          />
+        </ToastProvider>,
+      )
+    })
+    await flushMicrotasks()
+
+    // 1. 已停止但支持恢复的会话：对话区绝不出现「恢复会话」锁死横幅，输入框可直接发消息直达 /prompts
+    const chatMain = host!.querySelector('[data-area="chat-main"]') as HTMLElement
+    expect(chatMain.textContent).not.toContain('恢复会话')
+    const composer = host!.querySelector('[data-area="chat-composer"] textarea') as HTMLTextAreaElement
+    expect(composer.disabled).toBe(false)
+    act(() => {
+      setInputValue(composer, '直接无感续聊')
+    })
+    act(() => {
+      ;(host!.querySelector('[data-send-mode="send"]') as HTMLButtonElement).click()
+    })
+    await flushMicrotasks()
+    expect(promptCalls).toHaveLength(1)
+
+    // 2. 点击顶栏「运行进程」打开单栏定高弹窗 -> 零底部栏 -> 查看共享单进程 -> 二次确认停止
+    const procBtn = host!.querySelector('[data-testid="open-process-monitor-btn"]') as HTMLButtonElement
+    expect(procBtn).toBeTruthy()
+    act(() => {
+      procBtn.click()
+    })
+    await flushMicrotasks()
+
+    const procDialog = document.body.querySelector('[data-testid="process-monitor-dialog"]') as HTMLElement
+    expect(procDialog).toBeTruthy()
+    expect(document.body.querySelector('.MuiDialogActions-root')).toBeNull()
+    expect(procDialog.textContent).toContain('共享单进程')
+    expect(procDialog.textContent).toContain('PID 7002')
+    expect(procDialog.textContent).toContain('280 MB')
+
+    act(() => {
+      ;(procDialog.querySelector('[data-stop-agent-process="antigravity:shared:default"]') as HTMLButtonElement).click()
+    })
+    expect(stopProcessCalls).toHaveLength(0)
+    act(() => {
+      findButtonByText(document.body, '确认停止').click()
+    })
+    await flushMicrotasks()
+    expect(stopProcessCalls).toEqual([{ process_id: 'shared:default' }])
+  })
 })

@@ -201,6 +201,7 @@ describe('UI 质量与缺陷防回归静态契约', () => {
       'src/ui/workflows/WorkflowCanvasMenus.tsx',
       'src/ui/workflows/WorkflowWorkbench.tsx',
       'src/ui/library/RecordLibraryDialog.tsx',
+      'src/ui/processes/ProcessMonitorDialog.tsx',
       'src/ui/settings/ApiKeysPanel.tsx',
     ]
     for (const rel of files) {

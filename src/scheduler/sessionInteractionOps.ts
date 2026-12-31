@@ -17,6 +17,8 @@ export type SessionInteractionHost = {
   setState: (updater: (prev: DeckStoreSnapshot) => DeckStoreSnapshot) => void
   createClient: () => SchedulerHttpClient
   attachSessionStream: (sessionId: string, afterSeq: number) => void
+  closeSessionStream?: (sessionId: string) => void
+  onAfterPromptAccepted?: () => void
   notify: (message: string, kind?: DeckStoreNotifyKind) => void
 }
 
@@ -42,6 +44,30 @@ export function createSessionInteractionOps(
 ): SessionInteractionController {
   function resolveSessionId(sessionId?: string): string {
     return sessionId ?? host.getState().activeSessionId
+  }
+
+  function shouldUseSteer(state: DeckStoreSnapshot, sessionId: string): boolean {
+    const timeline = state.sessionsById[sessionId]
+    if (!timeline || !isSessionRunning(timeline.snapshot.state) || timeline.snapshot.state !== 'running') {
+      return false
+    }
+    const plugin = state.plugins.find((p) => p.id === timeline.record.plugin_id)
+    return plugin?.capabilities.steering ?? true
+  }
+
+  function setSessionSending(sessionId: string, active: boolean): void {
+    host.setState((prev) => {
+      const next = new Set(prev.sendingSessionIds)
+      if (active) next.add(sessionId)
+      else next.delete(sessionId)
+      return { ...prev, sendingSessionIds: next }
+    })
+  }
+
+  function reattachResumedStream(sessionId: string, fallbackSeq: number): void {
+    host.closeSessionStream?.(sessionId)
+    const latestSeq = host.getState().sessionsById[sessionId]?.lastSeq ?? fallbackSeq
+    host.attachSessionStream(sessionId, latestSeq)
   }
 
   async function dispatchSteer(
@@ -169,28 +195,22 @@ export function createSessionInteractionOps(
       const blocks = buildPromptInputBlocks(draft, attachments)
       if (blocks.length === 0) return
 
-      const plugin = state.plugins.find((p) => p.id === timeline.record.plugin_id)
-      const useSteer =
-        isSessionRunning(timeline.snapshot.state) &&
-        timeline.snapshot.state === 'running' &&
-        (plugin?.capabilities.steering ?? true)
-
-      host.setState((prev) => ({ ...prev, sendingSessionIds: new Set([...prev.sendingSessionIds, sessionId]) }))
+      const wasStopped = timeline.snapshot.state === 'stopped'
+      const useSteer = shouldUseSteer(state, sessionId)
+      setSessionSending(sessionId, true)
       try {
-        host.attachSessionStream(sessionId, timeline.lastSeq)
+        if (!wasStopped) host.attachSessionStream(sessionId, timeline.lastSeq)
         if (useSteer) {
           await dispatchSteer(sessionId, draft, attachments, blocks)
         } else {
           await dispatchPrompt(sessionId, draft, attachments, blocks)
         }
+        if (wasStopped) reattachResumedStream(sessionId, timeline.lastSeq)
+        host.onAfterPromptAccepted?.()
       } catch (error) {
         host.notify(storeErrorText(error, '发送消息失败'), 'error')
       } finally {
-        host.setState((prev) => {
-          const next = new Set(prev.sendingSessionIds)
-          next.delete(sessionId)
-          return { ...prev, sendingSessionIds: next }
-        })
+        setSessionSending(sessionId, false)
       }
     },
 

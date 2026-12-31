@@ -7,7 +7,7 @@ import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded'
 import CableIcon from '@mui/icons-material/Cable'
 import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded'
 import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded'
-import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
+import MemoryRoundedIcon from '@mui/icons-material/MemoryRounded'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import StorefrontIcon from '@mui/icons-material/Storefront'
 import { formatContextUsageLabel, formatUsageSummary, type SessionTimelineState } from '../scheduler/eventReducer'
@@ -119,6 +119,59 @@ export function TopbarNavHistoryControls(props: {
         </span>
       </Tooltip>
     </Stack>
+  )
+}
+
+export function TopbarProcessMonitorButton(props: {
+  runningCount: number
+  disabled?: boolean
+  onClick: () => void
+}) {
+  const { runningCount, disabled = false, onClick } = props
+  const tooltipText =
+    runningCount > 0 ? `查看当前运行中的 ${runningCount} 个进程` : '查看运行中的插件与底层 Agent 进程'
+  return (
+    <Tooltip title={tooltipText}>
+      <span>
+        <ButtonBase
+          aria-label="运行进程"
+          data-testid="open-process-monitor-btn"
+          disabled={disabled}
+          onClick={onClick}
+          sx={{
+            height: 32,
+            px: 1.4,
+            borderRadius: 999,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 0.7,
+            bgcolor: 'var(--deck-surface-muted)',
+            color: 'var(--deck-text)',
+            opacity: disabled ? 0.5 : 1,
+            transition: 'none',
+            '&:hover': {
+              bgcolor: colorMixVar('--deck-accent', 12),
+            },
+          }}
+        >
+          <MemoryRoundedIcon sx={{ fontSize: 18 }} />
+          <Typography sx={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }} noWrap>
+            运行进程
+          </Typography>
+          <Typography
+            sx={{
+              fontSize: 12,
+              fontWeight: 800,
+              lineHeight: 1.2,
+              opacity: 0.74,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {runningCount}
+          </Typography>
+        </ButtonBase>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -310,35 +363,17 @@ export function ChatEmptyWelcome(props: {
 export function SessionComposerTopSlot(props: {
   timeline: SessionTimelineState
   plugin: PluginSummary | null
-  onResume: (sessionId: string) => void
 }) {
-  const { timeline, plugin, onResume } = props
+  const { timeline, plugin } = props
   if (timeline.snapshot.state !== 'stopped') return null
-  const canResume = Boolean(plugin?.capabilities.resume)
+  if (!plugin || plugin.capabilities.resume) return null
 
   return (
-    <Stack
-      direction="row"
-      spacing={1}
-      alignItems="center"
-      justifyContent="space-between"
-      sx={{ px: 1.25, py: 0.75, borderRadius: 2, bgcolor: 'var(--deck-surface-muted)' }}
-    >
+    <Box sx={{ px: 1.25, py: 0.65, borderRadius: 2, bgcolor: 'var(--deck-surface-muted)' }}>
       <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontWeight: 700 }}>
-        {canResume ? '当前会话已停止，可恢复上下文后继续对话。' : '当前会话已停止（该插件不支持历史会话恢复）。'}
+        当前会话已停止（该插件不支持历史会话续聊，请新建会话继续）。
       </Typography>
-      {canResume ? (
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<PlayArrowRoundedIcon fontSize="small" />}
-          onClick={() => onResume(timeline.sessionId)}
-          sx={{ borderRadius: 999, boxShadow: 'none', flexShrink: 0 }}
-        >
-          恢复会话
-        </Button>
-      ) : null}
-    </Stack>
+    </Box>
   )
 }
 

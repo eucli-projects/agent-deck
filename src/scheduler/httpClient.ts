@@ -27,6 +27,7 @@ import type {
   PluginInstallResponse,
   PluginResponse,
   PluginsListResponse,
+  ProcessListResponse,
   PromptEnqueueResult,
   ResumeSessionParams,
   RevokeApiKeyResponse,
@@ -37,6 +38,8 @@ import type {
   SessionsResponse,
   SteerParams,
   SteerResult,
+  StopManagedProcessResponse,
+  StopPluginHostResponse,
   StorePluginsResponse,
   UpdateSessionParams,
   WorkflowInput,
@@ -335,6 +338,13 @@ export type SchedulerHttpClient = {
   listWorkflowRuns: (workflowId: string, signal?: AbortSignal) => Promise<WorkflowRunsListResponse>
   getWorkflowRun: (runId: string, signal?: AbortSignal) => Promise<WorkflowRunDetail>
   cancelWorkflowRun: (runId: string, signal?: AbortSignal) => Promise<CancelWorkflowRunResponse>
+  listProcesses: (signal?: AbortSignal) => Promise<ProcessListResponse>
+  stopPluginHost: (pluginId: string, signal?: AbortSignal) => Promise<StopPluginHostResponse>
+  stopManagedProcess: (
+    pluginId: string,
+    processId: string,
+    signal?: AbortSignal,
+  ) => Promise<StopManagedProcessResponse>
 }
 
 export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): SchedulerHttpClient {
@@ -780,6 +790,34 @@ export function createSchedulerHttpClient(options: SchedulerHttpClientOptions): 
       return requestJson<CancelWorkflowRunResponse>({
         method: 'POST',
         path: `/v1/workflow-runs/${encodeSegment(runId)}/cancel`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    listProcesses(signal) {
+      return requestJson<ProcessListResponse>({
+        method: 'GET',
+        path: '/v1/processes',
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    stopPluginHost(pluginId, signal) {
+      return requestJson<StopPluginHostResponse>({
+        method: 'POST',
+        path: `/v1/plugins/${encodeSegment(pluginId)}/stop`,
+        timeoutMs: controlTimeoutMs,
+        signal,
+      })
+    },
+
+    stopManagedProcess(pluginId, processId, signal) {
+      return requestJson<StopManagedProcessResponse>({
+        method: 'POST',
+        path: `/v1/plugins/${encodeSegment(pluginId)}/processes/stop`,
+        jsonBody: { process_id: processId },
         timeoutMs: controlTimeoutMs,
         signal,
       })
