@@ -50,7 +50,6 @@ export {
   normalizePersistedScheduler,
   parseImageDataUrl,
   readFileAsDataUrl,
-  reconcileDesksWithSessions,
   shortenDirectoryPath,
 } from './mappers'
 export {

@@ -5,6 +5,7 @@ import {
   collapseAllDeskGroups,
   createDeskGroup,
   createDeskSpace,
+  deskAllSessionIds,
   dissolveDeskGroup,
   findDeskGroup,
   moveDeskUnit,
@@ -152,6 +153,55 @@ export function collectionAddItemToActiveDesk(state: DeskSpaceCollection, itemId
   return mapActiveCollectionDesk(state, (board) => addDeskSession(board, itemId))
 }
 
+export function collectionRemoveItemFromActiveDesk(state: DeskSpaceCollection, itemId: string): DeskSpaceCollection {
+  return mapActiveCollectionDesk(state, (board) => removeDeskSession(board, itemId))
+}
+
+export function collectionActiveDeskItemIds(state: DeskSpaceCollection): string[] {
+  const active =
+    state.spaces.desks.find((d) => d.id === state.activeDeskId) ?? state.spaces.desks[0]
+  return active ? deskAllSessionIds(active) : []
+}
+
+function pruneDeskItemsByValidIds(
+  desk: DeckDeskSpace,
+  validIds: ReadonlySet<string>,
+): DeckDeskSpace {
+  let deskChanged = false
+  const nextItems = desk.items.reduce<DeckDeskSpace['items']>((acc, item) => {
+    if (item.type === 'session') {
+      if (validIds.has(item.sessionId)) acc.push(item)
+      else deskChanged = true
+      return acc
+    }
+    const kept = item.group.sessionIds.filter((id) => validIds.has(id))
+    if (kept.length !== item.group.sessionIds.length) {
+      deskChanged = true
+      acc.push({ ...item, group: { ...item.group, sessionIds: kept } })
+      return acc
+    }
+    acc.push(item)
+    return acc
+  }, [])
+  return deskChanged ? { ...desk, items: nextItems } : desk
+}
+
+/**
+ * 同步清理悬空引用：仅移出服务端已不存在的失效条目，绝不将已关掉的历史条目强行塞回工作桌面。
+ */
+export function collectionPruneDanglingIds(
+  state: DeskSpaceCollection,
+  validIds: ReadonlySet<string>,
+): DeskSpaceCollection {
+  let changed = false
+  const desks = state.spaces.desks.map((desk) => {
+    const nextDesk = pruneDeskItemsByValidIds(desk, validIds)
+    if (nextDesk !== desk) changed = true
+    return nextDesk
+  })
+  return changed ? { ...state, spaces: { desks } } : state
+}
+
 export function collectionRemoveItemFromAllDesks(state: DeskSpaceCollection, itemId: string): DeskSpaceCollection {
   let changed = false
   const desks = state.spaces.desks.map((desk): DeckDeskSpace => {
@@ -165,7 +215,7 @@ export function collectionRemoveItemFromAllDesks(state: DeskSpaceCollection, ite
 
 // ---- 会话桌面快捷包装（保持原有导出契约 100% 兼容） ----
 
-function withSessionCollection(
+export function withSessionCollection(
   state: PersistedDesksState,
   fn: (c: DeskSpaceCollection) => DeskSpaceCollection,
 ): PersistedDesksState {
@@ -218,8 +268,18 @@ export const applyMoveUnitToGroupEnd = (s: PersistedDesksState, activeId: string
   withSessionCollection(s, (c) => collectionMoveUnitToGroupEnd(c, activeId, groupId))
 export const applyAddSessionToActiveDesk = (s: PersistedDesksState, sid: string) =>
   withSessionCollection(s, (c) => collectionAddItemToActiveDesk(c, sid))
+export const applyRemoveSessionFromActiveDesk = (s: PersistedDesksState, sid: string) =>
+  withSessionCollection(s, (c) => collectionRemoveItemFromActiveDesk(c, sid))
 export const applyRemoveSessionFromAllDesks = (s: PersistedDesksState, sid: string) =>
   withSessionCollection(s, (c) => collectionRemoveItemFromAllDesks(c, sid))
+export const applyPruneSessionDesks = (s: PersistedDesksState, validIds: ReadonlySet<string>) =>
+  withSessionCollection(s, (c) => collectionPruneDanglingIds(c, validIds))
+export const applyPruneWorkflowDesks = (s: PersistedDesksState, validIds: ReadonlySet<string>) =>
+  withWorkflowCollection(s, (c) => collectionPruneDanglingIds(c, validIds))
+export const activeSessionDeskItemIds = (s: PersistedDesksState): string[] =>
+  collectionActiveDeskItemIds({ activeDeskId: s.activeDeskId, spaces: s.spaces })
+export const activeWorkflowDeskItemIds = (s: PersistedDesksState): string[] =>
+  collectionActiveDeskItemIds(s.workflowSpaces)
 
 export function applyToggleSidebar(state: PersistedDesksState): PersistedDesksState {
   return { ...state, sidebarOpen: !state.sidebarOpen }
