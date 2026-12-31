@@ -1100,9 +1100,10 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
     expect(deleteCalls).toEqual([])
     expect(host!.querySelector('button[aria-label^="从工作桌面移除"]')).toBeNull()
 
-    // 2. 打开「会话历史记录」弹窗：能在「未在当前桌面」中找到 sess-keep，点图钉挂回桌面
+    // 2. 打开「会话历史记录」弹窗：按钮不挂常驻小红点，弹窗能在「未在当前桌面」中找到 sess-keep，点图钉挂回桌面
     const historyBtn = host!.querySelector('[data-testid="open-session-history-btn"]') as HTMLButtonElement
     expect(historyBtn).toBeTruthy()
+    expect(historyBtn.querySelector('.MuiBadge-dot')).toBeNull()
     act(() => {
       historyBtn.click()
     })

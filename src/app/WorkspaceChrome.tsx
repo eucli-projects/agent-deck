@@ -1,6 +1,6 @@
 // 主工作区插槽视图：侧边栏新建会话栏、空态欢迎页、已停止会话恢复横幅与输入框元信息条。
 
-import { Badge, Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded'
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded'
@@ -50,14 +50,7 @@ export function SidebarHeaderActions(props: {
               onClick={onOpenHistory}
               sx={{ bgcolor: 'var(--deck-surface-muted)' }}
             >
-              <Badge
-                color="primary"
-                variant="dot"
-                invisible={offDeskCount === 0}
-                overlap="circular"
-              >
-                <HistoryRoundedIcon fontSize="small" />
-              </Badge>
+              <HistoryRoundedIcon fontSize="small" />
             </IconButton>
           </span>
         </Tooltip>
@@ -161,14 +154,7 @@ export function TopbarWorkflowGalleryButton(props: {
           },
         }}
       >
-        <Badge
-          color="primary"
-          variant="dot"
-          invisible={active || offDeskCount === 0}
-          overlap="circular"
-        >
-          <GridViewRoundedIcon sx={{ fontSize: 18 }} />
-        </Badge>
+        <GridViewRoundedIcon sx={{ fontSize: 18 }} />
         <Typography sx={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }} noWrap>
           任务资产库
         </Typography>
