@@ -108,7 +108,7 @@ export function createDeckMuiThemeFromTokens(mode: ColorThemeMode, tokens: Theme
       MuiDialogContent: {
         styleOverrides: {
           root: {
-            padding: '20px 24px',
+            padding: '20px 24px 24px',
             backgroundColor: 'var(--deck-surface-muted)',
             // MUI v7 默认 .MuiDialogTitle-root + & 规则会将顶距归零，
             // 与异色顶栏 + overflow-y: auto + 收缩态上探 9px 的浮动 InputLabel 冲突；
@@ -117,19 +117,10 @@ export function createDeckMuiThemeFromTokens(mode: ColorThemeMode, tokens: Theme
               paddingTop: 20,
             },
             '&.MuiDialogContent-dividers': {
-              padding: '20px 24px',
+              padding: '20px 24px 24px',
               borderTop: 0,
               borderBottom: 0,
             },
-          },
-        },
-      },
-      MuiDialogActions: {
-        styleOverrides: {
-          root: {
-            padding: '12px 24px 20px',
-            backgroundColor: 'var(--deck-surface-muted)',
-            gap: 8,
           },
         },
       },

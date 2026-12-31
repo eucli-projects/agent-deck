@@ -1,5 +1,6 @@
 import * as React from 'react'
-import { Box, Button, DialogActions, DialogContent, DialogTitle, Divider, MenuItem, TextField } from '@mui/material'
+import { Box, Button, DialogContent, DialogTitle, Divider, IconButton, MenuItem, Stack, TextField, Typography } from '@mui/material'
+import CloseIcon from '@mui/icons-material/Close'
 import { DependableDialog, DependableMenu } from '../components/DependableOverlay'
 import { DESK_GROUP_PRESET_COLORS, DESK_NAME_MAX } from './model'
 import type { DeskSpaceDeletePlan, DeskSpaceSummary } from './types'
@@ -112,7 +113,17 @@ function DeskSpaceRenameForm(props: {
 
   return (
     <>
-      <DialogTitle>重命名桌面</DialogTitle>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 16.5, flex: 1 }}>
+          重命名桌面
+        </Typography>
+        <Button size="small" variant="contained" onClick={submit} disabled={!trimmed}>
+          保存
+        </Button>
+        <IconButton size="small" aria-label="关闭" onClick={onClose}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
       <DialogContent>
         <TextField
           autoFocus
@@ -129,12 +140,6 @@ function DeskSpaceRenameForm(props: {
           }}
         />
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>取消</Button>
-        <Button variant="contained" onClick={submit} disabled={!trimmed}>
-          保存
-        </Button>
-      </DialogActions>
     </>
   )
 }
@@ -161,7 +166,14 @@ export function DeskSpaceDeleteDialog(props: {
   const { plan, itemLabel = '会话', onClose, onConfirm } = props
   return (
     <DependableDialog open={Boolean(plan)} onClose={onClose} maxWidth="xs" fullWidth>
-      <DialogTitle>删除桌面？</DialogTitle>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 16.5, flex: 1 }}>
+          删除桌面？
+        </Typography>
+        <IconButton size="small" aria-label="关闭" onClick={onClose}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
       <DialogContent>
         <Box sx={{ fontSize: 13, color: 'text.secondary', lineHeight: 1.8 }}>
           桌面「{plan?.deskName || ''}」将被移除。
@@ -169,21 +181,22 @@ export function DeskSpaceDeleteDialog(props: {
             ? `上面的 ${plan.leavingSessions} 条${itemLabel}会从工作桌面移出（不会删除原${itemLabel}记录）。`
             : ''}
         </Box>
+        <Stack direction="row" spacing={1} justifyContent="flex-end" sx={{ mt: 2 }}>
+          <Button size="small" onClick={onClose}>取消</Button>
+          <Button
+            size="small"
+            color="error"
+            variant="contained"
+            onClick={() => {
+              if (!plan) return
+              onConfirm(plan.deskId)
+              onClose()
+            }}
+          >
+            删除
+          </Button>
+        </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>取消</Button>
-        <Button
-          color="error"
-          variant="contained"
-          onClick={() => {
-            if (!plan) return
-            onConfirm(plan.deskId)
-            onClose()
-          }}
-        >
-          删除
-        </Button>
-      </DialogActions>
     </DependableDialog>
   )
 }

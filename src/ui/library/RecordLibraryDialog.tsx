@@ -6,7 +6,6 @@ import * as React from 'react'
 import {
   Box,
   Button,
-  DialogActions,
   DialogContent,
   DialogTitle,
   IconButton,
@@ -369,7 +368,8 @@ function RecordLibraryBody(props: RecordLibraryDialogProps) {
 
         <Box
           sx={{
-            height: { xs: 360, sm: 420 },
+            height: { xs: 420, sm: 500 },
+            maxHeight: '68vh',
             overflowY: 'auto',
             overflowX: 'hidden',
             pr: 0.25,
@@ -400,13 +400,6 @@ function RecordLibraryBody(props: RecordLibraryDialogProps) {
           )}
         </Box>
       </DialogContent>
-
-      <DialogActions sx={{ justifyContent: 'space-between', px: 3, pb: 2 }}>
-        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)' }}>
-          提示：点击条目打开并挂回当前桌面；按住 Ctrl 点击或点图钉仅挂回桌面。
-        </Typography>
-        <Button onClick={onClose}>关闭</Button>
-      </DialogActions>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

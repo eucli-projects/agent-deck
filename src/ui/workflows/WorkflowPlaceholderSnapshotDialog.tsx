@@ -1,7 +1,8 @@
 // 全局产出占位符快照模态窗：去冗余嵌套盒，直接在弹窗内平铺左侧极简条目侧栏与右侧值展示区，零 useEffect。
 
 import * as React from 'react'
-import { Box, Button, DialogActions, DialogContent, DialogTitle, Stack, Typography } from '@mui/material'
+import { Box, Button, DialogContent, DialogTitle, IconButton, Stack, Typography } from '@mui/material'
+import CloseIcon from '@mui/icons-material/Close'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import DataObjectOutlinedIcon from '@mui/icons-material/DataObjectOutlined'
 import { DependableDialog } from '../components/DependableOverlay'
@@ -103,7 +104,8 @@ function PlaceholderSnapshotContent(props: {
         display: 'flex',
         flexDirection: { xs: 'column', sm: 'row' },
         gap: 2,
-        height: { xs: 420, sm: 460 },
+        height: { xs: 440, sm: 500 },
+        maxHeight: '70vh',
         minHeight: 0,
       }}
     >
@@ -198,9 +200,12 @@ export function WorkflowPlaceholderSnapshotDialog(props: WorkflowPlaceholderSnap
       <Box data-testid="placeholder-snapshot-dialog">
         <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           <DataObjectOutlinedIcon fontSize="small" color="primary" />
-          <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 17 }}>
+          <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 17, flex: 1 }}>
             全局产出占位符快照
           </Typography>
+          <IconButton size="small" aria-label="关闭" onClick={onClose}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
         </DialogTitle>
         <DialogContent>
           {open ? (
@@ -211,9 +216,6 @@ export function WorkflowPlaceholderSnapshotDialog(props: WorkflowPlaceholderSnap
             />
           ) : null}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose}>关闭</Button>
-        </DialogActions>
       </Box>
     </DependableDialog>
   )

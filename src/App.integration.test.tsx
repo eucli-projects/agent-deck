@@ -966,7 +966,7 @@ describe('AgentDeckApp 完整调度视窗模拟联调集成测试', () => {
 
     // 关闭弹窗，切换到设置 -> 插件页，确认自动触发一次刷新而无需手点刷新按钮
     act(() => {
-      findButtonByText(dialogDuringLoad, '取消').click()
+      ;(dialogDuringLoad.querySelector('button[aria-label="关闭新建会话"]') as HTMLButtonElement).click()
     })
     await flushMicrotasks()
     const countBeforeTab = pluginFetchCount

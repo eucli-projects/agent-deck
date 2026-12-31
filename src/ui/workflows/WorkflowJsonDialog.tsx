@@ -1,7 +1,8 @@
 // 调度任务 JSON 源码导入/导出弹窗：与自由画布草稿双向同步，支持直接粘贴、导入 .json 文件或复制源码。
 
 import * as React from 'react'
-import { Box, Button, DialogActions, DialogContent, DialogTitle, Stack, TextField, Typography } from '@mui/material'
+import { Box, Button, DialogContent, DialogTitle, IconButton, Stack, TextField, Typography } from '@mui/material'
+import CloseIcon from '@mui/icons-material/Close'
 import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import FileUploadOutlinedIcon from '@mui/icons-material/FileUploadOutlined'
@@ -63,21 +64,27 @@ function WorkflowJsonBody(props: {
             工作流 JSON 源码
           </Typography>
         </Stack>
-        <Stack direction="row" spacing={0.75}>
+        <Stack direction="row" spacing={0.75} alignItems="center">
           <Button size="small" startIcon={<FileUploadOutlinedIcon fontSize="small" />} onClick={() => fileRef.current?.click()}>
             导入文件
           </Button>
           <Button size="small" startIcon={<ContentCopyIcon fontSize="small" />} onClick={() => onCopyText(text)}>
             复制源码
           </Button>
+          <Button size="small" variant="contained" onClick={handleApply}>
+            应用到画布
+          </Button>
+          <IconButton size="small" aria-label="关闭" onClick={onClose}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent>
         <Stack spacing={1.25}>
           <TextField
             multiline
-            minRows={16}
-            maxRows={24}
+            minRows={18}
+            maxRows={26}
             fullWidth
             value={text}
             onChange={(e) => setText(e.target.value)}
@@ -92,12 +99,6 @@ function WorkflowJsonBody(props: {
           ) : null}
         </Stack>
       </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>关闭</Button>
-        <Button variant="contained" onClick={handleApply}>
-          应用到画布
-        </Button>
-      </DialogActions>
     </Box>
   )
 }
