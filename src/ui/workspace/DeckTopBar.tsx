@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AppBar, Box, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material'
+import { AppBar, Box, IconButton, Toolbar, Tooltip } from '@mui/material'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import MenuIcon from '@mui/icons-material/Menu'
 import MenuOpenIcon from '@mui/icons-material/MenuOpen'
@@ -11,8 +11,6 @@ export type DeckTopBarPage = 'chat' | 'workflows' | 'settings'
 
 export type DeckTopBarProps = {
   page: DeckTopBarPage
-  title: string
-  subtitle?: string
   sidebarOpen?: boolean
   onToggleSidebar?: () => void
   onOpenSettings?: () => void
@@ -27,65 +25,40 @@ export type DeckTopBarProps = {
 
 function DeckTopBarLeft(props: {
   page: DeckTopBarPage
-  title: string
-  subtitle?: string
   sidebarOpen: boolean
   onToggleSidebar?: () => void
   onCloseSettings?: () => void
 }) {
-  const { page, title, subtitle, sidebarOpen, onToggleSidebar, onCloseSettings } = props
+  const { page, sidebarOpen, onToggleSidebar, onCloseSettings } = props
   if (page === 'settings') {
-    return (
-      <>
-        {onCloseSettings ? (
-          <Tooltip title="退出设置">
-            <IconButton size="small" aria-label="返回对话" onClick={onCloseSettings}>
-              <ChevronLeftIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        ) : null}
-        <Typography variant="subtitle2" sx={{ fontWeight: 900 }} noWrap>
-          {title || '设置'}
-        </Typography>
-      </>
-    )
+    return onCloseSettings ? (
+      <Tooltip title="退出设置">
+        <IconButton size="small" aria-label="返回对话" onClick={onCloseSettings}>
+          <ChevronLeftIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+    ) : null
   }
 
   const sidebarLabel = sidebarOpen ? '收起侧边栏' : '展开侧边栏'
-  return (
-    <>
-      {onToggleSidebar ? (
-        <Tooltip title={sidebarLabel}>
-          <IconButton
-            size="small"
-            aria-label={sidebarLabel}
-            aria-pressed={sidebarOpen}
-            onClick={onToggleSidebar}
-          >
-            {sidebarOpen ? <MenuOpenIcon fontSize="small" /> : <MenuIcon fontSize="small" />}
-          </IconButton>
-        </Tooltip>
-      ) : null}
-      <Stack direction="row" spacing={0.75} alignItems="baseline" sx={{ minWidth: 0 }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 900 }} noWrap>
-          {title || 'agent-deck'}
-        </Typography>
-        {subtitle ? (
-          <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)' }} noWrap>
-            {subtitle}
-          </Typography>
-        ) : null}
-      </Stack>
-    </>
-  )
+  return onToggleSidebar ? (
+    <Tooltip title={sidebarLabel}>
+      <IconButton
+        size="small"
+        aria-label={sidebarLabel}
+        aria-pressed={sidebarOpen}
+        onClick={onToggleSidebar}
+      >
+        {sidebarOpen ? <MenuOpenIcon fontSize="small" /> : <MenuIcon fontSize="small" />}
+      </IconButton>
+    </Tooltip>
+  ) : null
 }
 
-// agent-deck 顶栏：展示当前页面/会话标题、侧边栏切换、全局页面导航与资产入口、设置按钮与独立窗口控制槽。
+// agent-deck 顶栏：仅保留左侧导航图标按钮、空白拖拽区、右侧全局导航与资产/进程入口、设置按钮与独立窗口控制槽。
 export function DeckTopBar(props: DeckTopBarProps) {
   const {
     page,
-    title,
-    subtitle,
     sidebarOpen = true,
     onToggleSidebar,
     onOpenSettings,
@@ -130,8 +103,6 @@ export function DeckTopBar(props: DeckTopBarProps) {
       >
         <DeckTopBarLeft
           page={page}
-          title={title}
-          subtitle={subtitle}
           sidebarOpen={sidebarOpen}
           onToggleSidebar={onToggleSidebar}
           onCloseSettings={onCloseSettings}

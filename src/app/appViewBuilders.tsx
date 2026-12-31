@@ -12,13 +12,8 @@ import type { WindowControlActions } from './WindowControls'
 import { SessionComposerToolbarStart, SessionComposerTopSlot } from './WorkspaceChrome'
 import type { DeckStore, DeckStoreSnapshot } from '../scheduler/deckStore'
 import { isSessionRunning, isSessionTerminal, type SessionTimelineState } from '../scheduler/eventReducer'
-import {
-  deriveSessionTitle,
-  formatSessionStateLabel,
-  mapSessionToDeskView,
-  mapWorkflowToDeskView,
-} from '../scheduler/mappers'
-import type { PluginSummary, WorkflowDefinition } from '../scheduler/types'
+import { mapSessionToDeskView, mapWorkflowToDeskView } from '../scheduler/mappers'
+import type { PluginSummary } from '../scheduler/types'
 import {
   ColorThemeSettings,
   type ColorThemeDraft,
@@ -46,7 +41,6 @@ import { InstalledPluginsPanel } from '../ui/settings/InstalledPluginsPanel'
 import type { InstalledPluginView } from '../ui/settings/pluginTypes'
 import { SchedulerConnectionPanel } from '../ui/settings/SchedulerConnectionPanel'
 import type { SettingsNavItem, SettingsPanelEntry } from '../ui/settings/SettingsPageLayout'
-import type { DeckTopBarPage } from '../ui/workspace/DeckTopBar'
 import { WallpaperSettings, type WallpaperSettingsModel } from '../wallpaper'
 
 export type DeckSettingsTab = 'connection' | 'keys' | 'plugins' | 'theme' | 'wallpaper' | 'overview'
@@ -170,35 +164,6 @@ export function syncDataForSettingsTab(
   if (status !== 'connected') return
   if (tab === 'plugins') void store.refreshPlugins({ silent: true })
   if (tab === 'keys') void store.refreshKeys({ silent: true })
-}
-
-export function resolveTopBarMeta(args: {
-  page: DeckTopBarPage
-  activeSession: SessionTimelineState | null
-  activePlugin: PluginSummary | null
-  activeWorkflow: WorkflowDefinition | null
-  workflowGalleryOpen?: boolean
-  workflowTotalCount?: number
-}): { title: string; subtitle?: string } {
-  if (args.page === 'settings') return { title: '设置' }
-  if (args.page === 'workflows') {
-    if (args.workflowGalleryOpen) {
-      return {
-        title: '任务资产库',
-        subtitle: `共 ${args.workflowTotalCount ?? 0} 个调度工作流资产`,
-      }
-    }
-    if (!args.activeWorkflow) return { title: '调度任务' }
-    return {
-      title: args.activeWorkflow.name,
-      subtitle: `调度工作流 · ${args.activeWorkflow.nodes.length} 个节点`,
-    }
-  }
-  if (!args.activeSession) return { title: 'agent-deck' }
-  return {
-    title: deriveSessionTitle(args.activeSession),
-    subtitle: `${args.activePlugin?.name || args.activeSession.record.plugin_id} · ${formatSessionStateLabel(args.activeSession.snapshot.state)}`,
-  }
 }
 
 export function buildComposerProps(args: {

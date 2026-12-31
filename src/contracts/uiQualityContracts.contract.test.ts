@@ -286,6 +286,7 @@ describe('UI 质量与缺陷防回归静态契约', () => {
 
     const topBarText = fs.readFileSync(path.join(REPO_ROOT, 'src/ui/workspace/DeckTopBar.tsx'), 'utf8')
     expect(topBarText).not.toContain('ConnectionStatusBadge')
+    expect(topBarText).not.toContain('Typography')
   })
 
   it('全仓所有模态窗严禁渲染 DialogActions 底部栏，保持视野开阔统一', () => {
