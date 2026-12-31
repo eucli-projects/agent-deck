@@ -577,6 +577,7 @@ export type ManagedProcessSummary = {
   kind: ManagedProcessKind
   pid?: number | null
   memory_bytes?: number | null
+  child_process_count?: number | null
   command: string
   cwd?: string | null
   session_ids: string[]

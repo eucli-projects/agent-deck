@@ -1,7 +1,7 @@
 // 运行进程总览与手动关停模态窗：
 // 严格遵循「模态窗定高内滚动 + 仅顶部栏零底部栏」与「无线条空气感」规范；
-// 按插件分组呈现两层账本（插件适配器进程 + 插件上报的共享单进程/会话独享 Agent 子进程），
-// 展示进程号、实时内存占用与承载会话，并经 ConfirmDialog 二次确认支持一键停止释放资源；零 useEffect。
+// 提供「全部 / 插件进程 / Agent 进程」三态分段切换，将插件适配器进程与底层共享/独享 Agent 进程均渲染为独立标准条目，
+// 展示实时整树内存占用、子进程数与可点击跳转的承载会话，并经 ConfirmDialog 二次确认支持安全停机；零 useEffect。
 
 import * as React from 'react'
 import {
@@ -20,8 +20,8 @@ import MemoryRoundedIcon from '@mui/icons-material/MemoryRounded'
 import PowerSettingsNewRoundedIcon from '@mui/icons-material/PowerSettingsNewRounded'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import StopCircleOutlinedIcon from '@mui/icons-material/StopCircleOutlined'
-import { agentProcessStopKey, hostProcessStopKey } from '../../scheduler/processOps'
 import { shortenDirectoryPath } from '../../scheduler/mappers'
+import { agentProcessStopKey, hostProcessStopKey } from '../../scheduler/processOps'
 import type { ManagedProcessSummary, PluginProcessGroup } from '../../scheduler/types'
 import { DependableDialog } from '../components/DependableOverlay'
 import { ConfirmDialog } from '../dialogs/ConfirmDialog'
@@ -29,6 +29,8 @@ import { customScrollbarHiddenSx } from '../scroll/customScrollbars'
 import { SettingsPill } from '../settings/SettingsSurfaces'
 import { colorMixVar } from '../theme/deckMuiTheme'
 import { formatShortTime } from '../workflows/workflowGraph'
+
+export type ProcessMonitorFilter = 'all' | 'host' | 'agent'
 
 export type ProcessMonitorDialogProps = {
   open: boolean
@@ -60,6 +62,21 @@ type PendingStopTarget =
       process: ManagedProcessSummary
     }
 
+type ProcessCardEntry =
+  | {
+      kind: 'host'
+      key: string
+      group: PluginProcessGroup
+      totalSessions: number
+    }
+  | {
+      kind: 'agent'
+      key: string
+      pluginId: string
+      pluginName: string
+      process: ManagedProcessSummary
+    }
+
 export function formatMemoryBytes(bytes?: number | null): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '—'
   const mb = bytes / (1024 * 1024)
@@ -68,26 +85,214 @@ export function formatMemoryBytes(bytes?: number | null): string {
   return `${mb.toFixed(1)} MB`
 }
 
-function ManagedProcessRow(props: {
+function buildProcessEntries(groups: readonly PluginProcessGroup[], filter: ProcessMonitorFilter): ProcessCardEntry[] {
+  const entries: ProcessCardEntry[] = []
+  for (const group of groups) {
+    const pluginName = group.plugin_name || group.plugin_id
+    const totalSessions = group.processes.reduce((sum, p) => sum + p.session_ids.length, 0)
+    if (group.running && (filter === 'all' || filter === 'host')) {
+      entries.push({ kind: 'host', key: `host:${group.plugin_id}`, group, totalSessions })
+    }
+    if (filter === 'all' || filter === 'agent') {
+      for (const process of group.processes) {
+        entries.push({
+          kind: 'agent',
+          key: `agent:${group.plugin_id}:${process.process_id}`,
+          pluginId: group.plugin_id,
+          pluginName,
+          process,
+        })
+      }
+    }
+  }
+  return entries
+}
+
+function ProcessFilterBar(props: {
+  filter: ProcessMonitorFilter
+  hostCount: number
+  agentCount: number
+  onChange: (next: ProcessMonitorFilter) => void
+}) {
+  const { filter, hostCount, agentCount, onChange } = props
+  const items: Array<{ id: ProcessMonitorFilter; label: string; count: number }> = [
+    { id: 'all', label: '全部', count: hostCount + agentCount },
+    { id: 'host', label: '插件进程', count: hostCount },
+    { id: 'agent', label: 'Agent 进程', count: agentCount },
+  ]
+  return (
+    <Stack
+      direction="row"
+      spacing={0.5}
+      role="tablist"
+      aria-label="运行进程分类筛选"
+      sx={{
+        display: 'inline-flex',
+        p: 0.45,
+        borderRadius: 999,
+        bgcolor: colorMixVar('--deck-text', 6),
+        mb: 1.25,
+      }}
+    >
+      {items.map((item) => {
+        const active = filter === item.id
+        return (
+          <Button
+            key={item.id}
+            role="tab"
+            aria-selected={active}
+            size="small"
+            variant="text"
+            disableRipple
+            data-process-filter={item.id}
+            onClick={() => onChange(item.id)}
+            sx={{
+              minHeight: 28,
+              px: 1.4,
+              py: 0.4,
+              borderRadius: 999,
+              fontSize: 12.5,
+              fontWeight: 800,
+              textTransform: 'none',
+              transition: 'none',
+              bgcolor: active ? 'var(--deck-accent)' : 'transparent',
+              color: active ? 'primary.contrastText' : 'var(--deck-text-muted)',
+              '&:hover': {
+                bgcolor: active ? 'var(--deck-accent)' : colorMixVar('--deck-text', 6),
+                color: active ? 'primary.contrastText' : 'var(--deck-text)',
+              },
+            }}
+          >
+            {item.label}
+            <Box
+              component="span"
+              sx={{
+                ml: 0.6,
+                fontSize: 11.5,
+                fontWeight: 800,
+                fontVariantNumeric: 'tabular-nums',
+                opacity: active ? 0.92 : 0.72,
+              }}
+            >
+              {item.count}
+            </Box>
+          </Button>
+        )
+      })}
+    </Stack>
+  )
+}
+
+function HostProcessCard(props: {
+  group: PluginProcessGroup
+  totalSessions: number
+  stopping: boolean
+  onRequestStop: () => void
+}) {
+  const { group, totalSessions, stopping, onRequestStop } = props
+  const hostStarted = group.host_started_at ? formatShortTime(group.host_started_at) : ''
+  const agentCount = group.processes.length
+
+  return (
+    <Box
+      data-process-card-kind="host"
+      data-process-plugin-host={group.plugin_id}
+      sx={{
+        p: 1.5,
+        borderRadius: 3,
+        bgcolor: 'var(--deck-surface-muted)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 0.85,
+      }}
+    >
+      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
+        <Stack direction="row" spacing={0.8} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 0.5 }}>
+          <SettingsPill tone="info" sx={{ minHeight: 20, px: 0.85, fontSize: 11 }}>
+            插件进程
+          </SettingsPill>
+          <Typography noWrap sx={{ fontSize: 14, fontWeight: 900, color: 'var(--deck-text)' }}>
+            {group.plugin_name || group.plugin_id}
+          </Typography>
+          {group.host_pid ? (
+            <Typography
+              variant="caption"
+              sx={{ color: 'var(--deck-text-muted)', fontFamily: 'var(--deck-mono-font)', fontSize: 11.5 }}
+            >
+              PID {group.host_pid}
+            </Typography>
+          ) : null}
+          {group.host_memory_bytes ? (
+            <SettingsPill tone="muted" sx={{ minHeight: 20, px: 0.75, fontSize: 11 }}>
+              {formatMemoryBytes(group.host_memory_bytes)}
+            </SettingsPill>
+          ) : null}
+        </Stack>
+
+        <Button
+          size="small"
+          color="error"
+          variant="text"
+          disabled={stopping}
+          startIcon={<PowerSettingsNewRoundedIcon fontSize="small" />}
+          data-stop-plugin-host={group.plugin_id}
+          onClick={onRequestStop}
+          sx={{
+            flexShrink: 0,
+            borderRadius: 2,
+            px: 1.15,
+            bgcolor: 'var(--deck-danger-soft)',
+          }}
+        >
+          {stopping ? '停止中…' : '停止插件'}
+        </Button>
+      </Stack>
+
+      <Stack direction="row" spacing={1.1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.4 }}>
+        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5 }}>
+          适配器标识：{group.plugin_id}
+        </Typography>
+        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5 }}>
+          {agentCount > 0
+            ? `托管 ${agentCount} 个 Agent 进程 · 关联 ${totalSessions} 个会话`
+            : '当前无托管中的底层 Agent 进程（待命或直连远端服务）'}
+        </Typography>
+        {hostStarted ? (
+          <Typography
+            variant="caption"
+            sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}
+          >
+            启动于 {hostStarted}
+          </Typography>
+        ) : null}
+      </Stack>
+    </Box>
+  )
+}
+
+function AgentProcessCard(props: {
   pluginId: string
+  pluginName: string
   process: ManagedProcessSummary
   stopping: boolean
   sessionTitlesById: Readonly<Record<string, string>>
   onOpenSession: (sessionId: string) => void
   onRequestStop: () => void
 }) {
-  const { process, stopping, sessionTitlesById, onOpenSession, onRequestStop } = props
+  const { pluginId, pluginName, process, stopping, sessionTitlesById, onOpenSession, onRequestStop } = props
   const isShared = process.kind === 'shared'
-  const cwdShort = process.cwd ? shortenDirectoryPath(process.cwd) : ''
+  const cwdShort = !isShared && process.cwd ? shortenDirectoryPath(process.cwd) : ''
   const startedLabel = formatShortTime(process.started_at)
+  const childCount = process.child_process_count ?? 0
 
   return (
     <Box
-      data-managed-process={`${props.pluginId}:${process.process_id}`}
+      data-process-card-kind="agent"
+      data-managed-process={`${pluginId}:${process.process_id}`}
       sx={{
-        p: 1.25,
-        borderRadius: 2.5,
-        bgcolor: 'var(--deck-surface)',
+        p: 1.5,
+        borderRadius: 3,
+        bgcolor: 'var(--deck-surface-muted)',
         display: 'flex',
         flexDirection: 'column',
         gap: 0.85,
@@ -95,19 +300,22 @@ function ManagedProcessRow(props: {
     >
       <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
         <Stack direction="row" spacing={0.75} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 0.5 }}>
-          <SettingsPill tone={isShared ? 'selected' : 'muted'} sx={{ minHeight: 20, px: 0.8, fontSize: 11 }}>
+          <SettingsPill tone={isShared ? 'selected' : 'muted'} sx={{ minHeight: 20, px: 0.85, fontSize: 11 }}>
             {isShared ? '共享单进程' : '会话独享'}
           </SettingsPill>
           <Typography
             noWrap
             sx={{
-              fontSize: 13,
+              fontSize: 13.5,
               fontWeight: 800,
               color: 'var(--deck-text)',
               fontFamily: 'var(--deck-mono-font)',
             }}
           >
             {process.command}
+          </Typography>
+          <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontWeight: 700, fontSize: 11.5 }}>
+            {pluginName}
           </Typography>
           {process.pid ? (
             <Typography
@@ -122,6 +330,11 @@ function ManagedProcessRow(props: {
               {formatMemoryBytes(process.memory_bytes)}
             </SettingsPill>
           ) : null}
+          {childCount > 0 ? (
+            <SettingsPill tone="muted" sx={{ minHeight: 20, px: 0.75, fontSize: 11 }}>
+              含 {childCount} 个子进程
+            </SettingsPill>
+          ) : null}
         </Stack>
 
         <Button
@@ -130,12 +343,12 @@ function ManagedProcessRow(props: {
           variant="text"
           disabled={stopping}
           startIcon={<StopCircleOutlinedIcon fontSize="small" />}
-          data-stop-agent-process={`${props.pluginId}:${process.process_id}`}
+          data-stop-agent-process={`${pluginId}:${process.process_id}`}
           onClick={onRequestStop}
           sx={{
             flexShrink: 0,
             borderRadius: 2,
-            px: 1.1,
+            px: 1.15,
             bgcolor: 'var(--deck-danger-soft)',
           }}
         >
@@ -143,8 +356,12 @@ function ManagedProcessRow(props: {
         </Button>
       </Stack>
 
-      <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.5 }}>
-        {cwdShort ? (
+      <Stack direction="row" spacing={1.1} alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 0.4 }}>
+        {isShared ? (
+          <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5 }}>
+            多会话共享复用
+          </Typography>
+        ) : cwdShort ? (
           <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5 }}>
             目录：{cwdShort}
           </Typography>
@@ -200,97 +417,6 @@ function ManagedProcessRow(props: {
   )
 }
 
-function PluginProcessGroupSection(props: {
-  group: PluginProcessGroup
-  stoppingKeys: ReadonlySet<string>
-  sessionTitlesById: Readonly<Record<string, string>>
-  onOpenSession: (sessionId: string) => void
-  onRequestStopHost: () => void
-  onRequestStopAgent: (process: ManagedProcessSummary) => void
-}) {
-  const { group, stoppingKeys, sessionTitlesById, onOpenSession, onRequestStopHost, onRequestStopAgent } = props
-  const hostStopping = stoppingKeys.has(hostProcessStopKey(group.plugin_id))
-  const hostStarted = group.host_started_at ? formatShortTime(group.host_started_at) : ''
-
-  return (
-    <Box
-      data-process-plugin-group={group.plugin_id}
-      sx={{
-        p: 1.5,
-        borderRadius: 3,
-        bgcolor: 'var(--deck-surface-muted)',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 1.1,
-      }}
-    >
-      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
-        <Stack direction="row" spacing={0.85} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 0.5 }}>
-          <Typography noWrap sx={{ fontSize: 14.5, fontWeight: 900, color: 'var(--deck-text)' }}>
-            {group.plugin_name || group.plugin_id}
-          </Typography>
-          <SettingsPill tone="info" sx={{ minHeight: 20, px: 0.8, fontSize: 11 }}>
-            插件适配器
-          </SettingsPill>
-          {group.host_pid ? (
-            <Typography
-              variant="caption"
-              sx={{ color: 'var(--deck-text-muted)', fontFamily: 'var(--deck-mono-font)', fontSize: 11.5 }}
-            >
-              PID {group.host_pid}
-            </Typography>
-          ) : null}
-          {group.host_memory_bytes ? (
-            <SettingsPill tone="muted" sx={{ minHeight: 20, px: 0.75, fontSize: 11 }}>
-              {formatMemoryBytes(group.host_memory_bytes)}
-            </SettingsPill>
-          ) : null}
-          {hostStarted ? (
-            <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', fontSize: 11.5 }}>
-              启动于 {hostStarted}
-            </Typography>
-          ) : null}
-        </Stack>
-
-        {group.running ? (
-          <Button
-            size="small"
-            color="error"
-            variant="text"
-            disabled={hostStopping}
-            startIcon={<PowerSettingsNewRoundedIcon fontSize="small" />}
-            data-stop-plugin-host={group.plugin_id}
-            onClick={onRequestStopHost}
-            sx={{ flexShrink: 0, borderRadius: 2, px: 1.1 }}
-          >
-            {hostStopping ? '停止中…' : '停止插件'}
-          </Button>
-        ) : null}
-      </Stack>
-
-      {group.processes.length > 0 ? (
-        <Stack spacing={0.85}>
-          {group.processes.map((proc) => (
-            <ManagedProcessRow
-              key={proc.process_id}
-              pluginId={group.plugin_id}
-              process={proc}
-              stopping={stoppingKeys.has(agentProcessStopKey(group.plugin_id, proc.process_id))}
-              sessionTitlesById={sessionTitlesById}
-              onOpenSession={onOpenSession}
-              onRequestStop={() => onRequestStopAgent(proc)}
-            />
-          ))}
-        </Stack>
-      ) : (
-        <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)', pl: 0.5 }}>
-          当前无独立托管的底层 Agent 子进程（可能是待命状态或直接连接远端服务）。
-        </Typography>
-      )}
-    </Box>
-  )
-}
-
 function resolveStopConfirmCopy(target: PendingStopTarget | null): { title: string; description: string } {
   if (!target) return { title: '确认停止进程', description: '' }
   if (target.kind === 'host') {
@@ -315,6 +441,31 @@ function resolveStopConfirmCopy(target: PendingStopTarget | null): { title: stri
   }
 }
 
+function resolveEmptyCopy(connected: boolean, filter: ProcessMonitorFilter): { title: string; detail: string } {
+  if (!connected) {
+    return {
+      title: '尚未连接到调度服务端',
+      detail: '请先在设置中连通调度服务端后再查看运行进程。',
+    }
+  }
+  if (filter === 'host') {
+    return {
+      title: '当前没有运行中的插件适配器进程',
+      detail: '插件采用按需懒启动策略，发起会话后会自动拉起并在此显示。',
+    }
+  }
+  if (filter === 'agent') {
+    return {
+      title: '当前没有托管中的底层 Agent 进程',
+      detail: '已启动的插件可能处于待命状态或直连远端服务，发起会话后这里会实时显示共享单进程或独享子进程。',
+    }
+  }
+  return {
+    title: '当前没有运行中的插件或底层 Agent 进程',
+    detail: '插件采用按需懒启动策略，发起会话后这里会实时显示插件进程与底层 Agent 进程及其内存占用。',
+  }
+}
+
 function ProcessMonitorBody(props: ProcessMonitorDialogProps) {
   const {
     connected,
@@ -330,19 +481,20 @@ function ProcessMonitorBody(props: ProcessMonitorDialogProps) {
     onStopManagedProcess,
     onOpenSession,
   } = props
+  const [filter, setFilter] = React.useState<ProcessMonitorFilter>('all')
   const [stopTarget, setStopTarget] = React.useState<PendingStopTarget | null>(null)
   const confirmCopy = resolveStopConfirmCopy(stopTarget)
+  const entries = buildProcessEntries(groups, filter)
+  const emptyCopy = resolveEmptyCopy(connected, filter)
 
   return (
     <Box data-testid="process-monitor-dialog">
-      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, pb: 1.25 }}>
+      <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, pb: 1 }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0, flexWrap: 'wrap', rowGap: 0.5 }}>
           <MemoryRoundedIcon fontSize="small" color="primary" />
           <Typography component="span" variant="h6" sx={{ fontWeight: 900, fontSize: 17 }}>
             运行进程
           </Typography>
-          <SettingsPill tone="muted">插件 {totals.hostProcesses}</SettingsPill>
-          <SettingsPill tone="selected">Agent 进程 {totals.agentProcesses}</SettingsPill>
           {totals.memoryBytes > 0 ? (
             <SettingsPill tone="muted">总内存 {formatMemoryBytes(totals.memoryBytes)}</SettingsPill>
           ) : null}
@@ -362,11 +514,18 @@ function ProcessMonitorBody(props: ProcessMonitorDialogProps) {
         </Stack>
       </DialogTitle>
 
-      <DialogContent sx={{ pt: '12px !important' }}>
+      <DialogContent sx={{ pt: '8px !important' }}>
+        <ProcessFilterBar
+          filter={filter}
+          hostCount={totals.hostProcesses}
+          agentCount={totals.agentProcesses}
+          onChange={setFilter}
+        />
+
         <Box
           sx={{
-            height: { xs: 440, sm: 500 },
-            maxHeight: '70vh',
+            height: { xs: 400, sm: 460 },
+            maxHeight: '64vh',
             overflowY: 'auto',
             overflowX: 'hidden',
             pr: 0.25,
@@ -376,7 +535,14 @@ function ProcessMonitorBody(props: ProcessMonitorDialogProps) {
           {error ? (
             <Box
               role="alert"
-              sx={{ mb: 1.25, px: 1.5, py: 1, borderRadius: 2, bgcolor: 'var(--deck-danger-soft)', color: 'var(--deck-danger)' }}
+              sx={{
+                mb: 1.25,
+                px: 1.5,
+                py: 1,
+                borderRadius: 2,
+                bgcolor: 'var(--deck-danger-soft)',
+                color: 'var(--deck-danger)',
+              }}
             >
               <Typography variant="caption" sx={{ fontWeight: 700 }}>
                 {error}
@@ -391,49 +557,55 @@ function ProcessMonitorBody(props: ProcessMonitorDialogProps) {
                 正在采集运行中进程与内存占用…
               </Typography>
             </Stack>
-          ) : groups.length > 0 ? (
-            <Stack spacing={1.25}>
-              {groups.map((group) => {
-                const totalSessions = group.processes.reduce((sum, p) => sum + p.session_ids.length, 0)
-                return (
-                  <PluginProcessGroupSection
-                    key={group.plugin_id}
-                    group={group}
-                    stoppingKeys={stoppingKeys}
+          ) : entries.length > 0 ? (
+            <Stack spacing={1.1}>
+              {entries.map((entry) =>
+                entry.kind === 'host' ? (
+                  <HostProcessCard
+                    key={entry.key}
+                    group={entry.group}
+                    totalSessions={entry.totalSessions}
+                    stopping={stoppingKeys.has(hostProcessStopKey(entry.group.plugin_id))}
+                    onRequestStop={() =>
+                      setStopTarget({
+                        kind: 'host',
+                        pluginId: entry.group.plugin_id,
+                        pluginName: entry.group.plugin_name || entry.group.plugin_id,
+                        sessionCount: entry.totalSessions,
+                      })
+                    }
+                  />
+                ) : (
+                  <AgentProcessCard
+                    key={entry.key}
+                    pluginId={entry.pluginId}
+                    pluginName={entry.pluginName}
+                    process={entry.process}
+                    stopping={stoppingKeys.has(agentProcessStopKey(entry.pluginId, entry.process.process_id))}
                     sessionTitlesById={sessionTitlesById}
                     onOpenSession={(sid) => {
                       onOpenSession(sid)
                       onClose()
                     }}
-                    onRequestStopHost={() =>
-                      setStopTarget({
-                        kind: 'host',
-                        pluginId: group.plugin_id,
-                        pluginName: group.plugin_name || group.plugin_id,
-                        sessionCount: totalSessions,
-                      })
-                    }
-                    onRequestStopAgent={(process) =>
+                    onRequestStop={() =>
                       setStopTarget({
                         kind: 'agent',
-                        pluginId: group.plugin_id,
-                        pluginName: group.plugin_name || group.plugin_id,
-                        process,
+                        pluginId: entry.pluginId,
+                        pluginName: entry.pluginName,
+                        process: entry.process,
                       })
                     }
                   />
-                )
-              })}
+                ),
+              )}
             </Stack>
           ) : (
             <Stack spacing={0.75} alignItems="center" justifyContent="center" sx={{ height: '100%', textAlign: 'center' }}>
               <Typography variant="body2" sx={{ fontWeight: 700, color: 'var(--deck-text)' }}>
-                {connected ? '当前没有运行中的插件或底层 Agent 进程' : '尚未连接到调度服务端'}
+                {emptyCopy.title}
               </Typography>
               <Typography variant="caption" sx={{ color: 'var(--deck-text-muted)' }}>
-                {connected
-                  ? '插件采用按需懒启动策略，发起会话后这里会实时显示共享单进程或独享子进程及其内存占用。'
-                  : '请先在设置中连通调度服务端后再查看运行进程。'}
+                {emptyCopy.detail}
               </Typography>
             </Stack>
           )}
