@@ -12,7 +12,6 @@ import {
   deriveDeskViews,
   deriveWorkflowDeskViews,
   isInteractiveTopbarTarget,
-  resolveTopBarMeta,
   sanitizeSettingsNavOrder,
   type AgentDeckAppProps,
   type DeckSettingsTab,
@@ -319,14 +318,6 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
   const topbarBlur = wallpaperSettings.surface.topbarBlur
   const composerOpacity = wallpaperSettings.surface.composerOpacity
   const composerBlur = wallpaperSettings.surface.composerBlur
-  const topBarMeta = resolveTopBarMeta({
-    page,
-    activeSession,
-    activePlugin,
-    activeWorkflow,
-    workflowGalleryOpen,
-    workflowTotalCount: snap.workflows.length,
-  })
 
   const appStyle = {
     '--deck-topbar-live-opacity': `${topbarOpacity}%`,
@@ -379,8 +370,6 @@ export function AgentDeckApp(props: AgentDeckAppProps) {
             sidebarResizing={sidebarResizing}
             onSidebarSplitterPointerDown={handleSidebarSplitterPointerDown}
             topBar={{
-              title: topBarMeta.title,
-              subtitle: topBarMeta.subtitle,
               onToggleSidebar: store.toggleSidebar,
               onOpenSettings: () => nav.openSettingsAt(),
               onCloseSettings: nav.closeSettings,

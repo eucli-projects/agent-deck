@@ -39,7 +39,7 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     })
   }
 
-  it('DeckTopBar 响应侧边栏切换、自定义右侧槽、设置开关与返回操作，且不渲染已连接胶囊', () => {
+  it('DeckTopBar 响应侧边栏切换、自定义右侧槽、设置开关与返回操作，且全页面均不渲染左侧标题文字与已连接胶囊', () => {
     const onToggleSidebar = vi.fn()
     const onOpenSettings = vi.fn()
     const onCloseSettings = vi.fn()
@@ -47,8 +47,6 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     renderInTheme(
       <DeckTopBar
         page="chat"
-        title="代码评审会话"
-        subtitle="codex-agent"
         sidebarOpen
         onToggleSidebar={onToggleSidebar}
         onOpenSettings={onOpenSettings}
@@ -57,7 +55,7 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
       />,
     )
 
-    expect(host!.textContent).toContain('代码评审会话')
+    expect(host!.querySelector('[data-area="deck-topbar"]')?.textContent).toBe('NAVWIN')
     expect(host!.querySelector('[data-testid="topbar-extra"]')).toBeTruthy()
     expect(host!.querySelector('[data-testid="win-controls"]')).toBeTruthy()
     expect(host!.querySelector('[data-connection-status]')).toBeNull()
@@ -71,11 +69,20 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
 
     renderInTheme(
       <DeckTopBar
+        page="workflows"
+        sidebarOpen
+        onToggleSidebar={onToggleSidebar}
+      />,
+    )
+    expect(host!.querySelector('[data-area="deck-topbar"]')?.textContent).toBe('')
+
+    renderInTheme(
+      <DeckTopBar
         page="settings"
-        title="设置"
         onCloseSettings={onCloseSettings}
       />,
     )
+    expect(host!.querySelector('[data-area="deck-topbar"]')?.textContent).toBe('')
     act(() => {
       ;(host!.querySelector('button[aria-label="返回对话"]') as HTMLButtonElement).click()
     })
@@ -89,7 +96,6 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
 
     const baseProps = {
       topBar: {
-        title: '调度会话 #1',
         onToggleSidebar: vi.fn(),
         onOpenSettings,
         onCloseSettings: vi.fn(),
@@ -199,7 +205,7 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
         onChangeSidebarTab={onChangeSidebarTab}
         onChangeMainMode={onChangeMainMode}
         sidebarOpen
-        topBar={{ title: '会话 #1' }}
+        topBar={{}}
         sidebar={null}
         workflowSidebar={<div data-testid="wf-sidebar-shelf">调度任务快捷栏</div>}
         workflowWorkbench={<div data-testid="wf-main-stage">工作流主画布</div>}
