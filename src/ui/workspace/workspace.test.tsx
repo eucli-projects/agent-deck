@@ -39,9 +39,8 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     })
   }
 
-  it('DeckTopBar 响应侧边栏切换、连接状态点击、设置开关与返回操作', () => {
+  it('DeckTopBar 响应侧边栏切换、自定义右侧槽、设置开关与返回操作，且不渲染已连接胶囊', () => {
     const onToggleSidebar = vi.fn()
-    const onClickConnection = vi.fn()
     const onOpenSettings = vi.fn()
     const onCloseSettings = vi.fn()
 
@@ -51,25 +50,23 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
         title="代码评审会话"
         subtitle="codex-agent"
         sidebarOpen
-        connectionStatus="connected"
         onToggleSidebar={onToggleSidebar}
-        onClickConnection={onClickConnection}
         onOpenSettings={onOpenSettings}
+        extraActions={<div data-testid="topbar-extra">NAV</div>}
         windowControls={<div data-testid="win-controls">WIN</div>}
       />,
     )
 
     expect(host!.textContent).toContain('代码评审会话')
+    expect(host!.querySelector('[data-testid="topbar-extra"]')).toBeTruthy()
     expect(host!.querySelector('[data-testid="win-controls"]')).toBeTruthy()
-    expect(host!.querySelector('[data-connection-status="connected"]')).toBeTruthy()
+    expect(host!.querySelector('[data-connection-status]')).toBeNull()
 
     act(() => {
       ;(host!.querySelector('button[aria-label="收起侧边栏"]') as HTMLButtonElement).click()
-      ;(host!.querySelector('button[aria-label*="调度连接状态"]') as HTMLButtonElement).click()
       ;(host!.querySelector('button[aria-label="打开设置"]') as HTMLButtonElement).click()
     })
     expect(onToggleSidebar).toHaveBeenCalledTimes(1)
-    expect(onClickConnection).toHaveBeenCalledTimes(1)
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
 
     renderInTheme(
@@ -93,7 +90,6 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     const baseProps = {
       topBar: {
         title: '调度会话 #1',
-        connectionStatus: 'connected' as const,
         onToggleSidebar: vi.fn(),
         onOpenSettings,
         onCloseSettings: vi.fn(),
@@ -189,5 +185,44 @@ describe('Wave 2D 顶栏与 AgentDeckWorkspace 视窗装配骨架', () => {
     expect(host!.querySelector('[data-sidebar-id="left"]')).toBeNull()
     expect(host!.querySelector('[data-workspace-view="settings"]')?.getAttribute('aria-hidden')).toBeNull()
     expect(host!.querySelector('[data-testid="settings-body"]')).toBeTruthy()
+  })
+
+  it('侧边栏标签页与右侧主视窗完全解耦：侧栏切到调度任务时右侧仍保持对话，反之亦然', () => {
+    const onChangeSidebarTab = vi.fn()
+    const onChangeMainMode = vi.fn()
+
+    renderInTheme(
+      <AgentDeckWorkspace
+        page="chat"
+        mainMode="chat"
+        sidebarTab="workflows"
+        onChangeSidebarTab={onChangeSidebarTab}
+        onChangeMainMode={onChangeMainMode}
+        sidebarOpen
+        topBar={{ title: '会话 #1' }}
+        sidebar={null}
+        workflowSidebar={<div data-testid="wf-sidebar-shelf">调度任务快捷栏</div>}
+        workflowWorkbench={<div data-testid="wf-main-stage">工作流主画布</div>}
+        chatList={{
+          messages: [{ id: 'm1', sender: 'assistant', text: '右侧仍留在对话区' }],
+          sessionKey: 's1',
+        }}
+      />,
+    )
+
+    // 侧边栏展示调度任务快捷栏，而右侧主视窗仍展示对话（而非被强行切到工作流画布）
+    expect(host!.querySelector('[data-testid="wf-sidebar-shelf"]')).toBeTruthy()
+    expect(host!.querySelector('[data-area="chat-main"]')?.getAttribute('aria-hidden')).toBeNull()
+    expect(host!.querySelector('[data-area="workflow-main-host"]')?.getAttribute('aria-hidden')).toBe('true')
+
+    // 点击侧边栏标签切换：仅触发 onChangeSidebarTab，绝不触碰 onChangeMainMode
+    const chatTab = Array.from(host!.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes('会话'),
+    ) as HTMLElement
+    act(() => {
+      chatTab.click()
+    })
+    expect(onChangeSidebarTab).toHaveBeenCalledWith('chat')
+    expect(onChangeMainMode).not.toHaveBeenCalled()
   })
 })

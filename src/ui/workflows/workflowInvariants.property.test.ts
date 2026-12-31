@@ -5,19 +5,36 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  MAX_NAV_HISTORY_ENTRIES,
+  canGoBackNav,
+  canGoForwardNav,
+  createNavHistory,
+  currentNavEntry,
+  goBackNav,
+  goForwardNav,
+  navEntriesEqual,
+  pruneNavHistoryById,
+  pushNavEntry,
+  replaceCurrentNavEntry,
+  type DeckNavEntry,
+} from '../../app/navHistory'
+import {
+  collectionActiveDeskItemIds,
   collectionAddItemToActiveDesk,
   collectionCollapseAllGroups,
   collectionCreateDesk,
   collectionCreateGroup,
   collectionDeleteDesk,
   collectionDissolveGroup,
+  collectionPruneDanglingIds,
+  collectionRemoveItemFromActiveDesk,
   collectionRemoveItemFromAllDesks,
   collectionRenameDesk,
   collectionRenameGroup,
   collectionSelectDesk,
   collectionToggleGroupCollapsed,
 } from '../../scheduler/deskActions'
-import { DEFAULT_DESK_ID, defaultDeskSpaces } from '../desk/model'
+import { DEFAULT_DESK_ID, defaultDeskSpaces, deskAllSessionIds } from '../desk/model'
 import type { DeskSpaceCollection } from '../../scheduler/types'
 import type {
   WorkflowInput,
@@ -634,6 +651,145 @@ describe('调度任务与多工作区核心模型属性不变量', () => {
           for (const d of nextDesks) {
             const gIds = d.items.filter((item) => item.type === 'group').map((g) => g.group.id)
             expect(new Set(gIds).size).toBe(gIds.length)
+          }
+        }
+      }),
+      PROPERTY_OPTIONS,
+    )
+  })
+
+  it('collectionRemoveItemFromActiveDesk 仅改当前桌面且不伤及其他桌面，collectionPruneDanglingIds 永不复活已关项', () => {
+    const itemPool = ['rec-1', 'rec-2', 'rec-3', 'rec-4', 'rec-5', 'rec-6'] as const
+    const itemArb = fc.constantFrom(...itemPool)
+    const opArb = fc.oneof(
+      fc.record({ type: fc.constant('add' as const), id: itemArb }),
+      fc.record({ type: fc.constant('closeActive' as const), id: itemArb }),
+      fc.record({ type: fc.constant('prune' as const), validIds: fc.subarray([...itemPool]) }),
+      fc.record({ type: fc.constant('createGroup' as const) }),
+      fc.record({ type: fc.constant('switchDesk' as const), toSecond: fc.boolean() }),
+    )
+
+    const assertPrunedDesksInvariants = (
+      col: DeskSpaceCollection,
+      beforeByDesk: ReadonlyMap<string, ReadonlySet<string>>,
+      validSet: ReadonlySet<string>,
+      closedOnDesk: ReadonlyMap<string, ReadonlySet<string>>,
+    ) => {
+      for (const d of col.spaces.desks) {
+        const before = beforeByDesk.get(d.id)!
+        const after = deskAllSessionIds(d)
+        const closed = closedOnDesk.get(d.id)!
+        expect(new Set(after).size).toBe(after.length)
+        expect(after.every((id) => before.has(id) && validSet.has(id) && !closed.has(id))).toBe(true)
+        const expectedKept = [...before].filter((id) => validSet.has(id))
+        expect(expectedKept.every((id) => after.includes(id))).toBe(true)
+      }
+    }
+
+    fc.assert(
+      fc.property(fc.array(opArb, { minLength: 1, maxLength: 60 }), (ops) => {
+        let col: DeskSpaceCollection = collectionCreateDesk({
+          activeDeskId: DEFAULT_DESK_ID,
+          spaces: defaultDeskSpaces(),
+        })
+        const firstDeskId = col.spaces.desks[0].id
+        const secondDeskId = col.spaces.desks[1].id
+        col = collectionSelectDesk(col, firstDeskId)
+        const closedOnDesk = new Map<string, Set<string>>([
+          [firstDeskId, new Set()],
+          [secondDeskId, new Set()],
+        ])
+
+        for (const op of ops) {
+          if (op.type === 'switchDesk') {
+            col = collectionSelectDesk(col, op.toSecond ? secondDeskId : firstDeskId)
+          } else if (op.type === 'createGroup') {
+            col = collectionCreateGroup(col)
+          } else if (op.type === 'add') {
+            col = collectionAddItemToActiveDesk(col, op.id)
+            closedOnDesk.get(col.activeDeskId)?.delete(op.id)
+            expect(collectionActiveDeskItemIds(col)).toContain(op.id)
+          } else if (op.type === 'closeActive') {
+            const otherDeskBefore = col.spaces.desks.find((d) => d.id !== col.activeDeskId)!
+            const otherDeskSnapshot = structuredClone(otherDeskBefore)
+            col = collectionRemoveItemFromActiveDesk(col, op.id)
+            closedOnDesk.get(col.activeDeskId)?.add(op.id)
+            expect(collectionActiveDeskItemIds(col)).not.toContain(op.id)
+            // 非当前桌面必须原样不受影响
+            const otherDeskAfter = col.spaces.desks.find((d) => d.id !== col.activeDeskId)!
+            expect(otherDeskAfter).toEqual(otherDeskSnapshot)
+          } else {
+            const beforeByDesk = new Map(
+              col.spaces.desks.map((d) => [d.id, new Set(deskAllSessionIds(d))]),
+            )
+            const validSet: ReadonlySet<string> = new Set(op.validIds)
+            col = collectionPruneDanglingIds(col, validSet)
+            assertPrunedDesksInvariants(col, beforeByDesk, validSet, closedOnDesk)
+          }
+        }
+      }),
+      PROPERTY_OPTIONS,
+    )
+  })
+
+  it('navHistory 统一页面前进/后退栈满足非空有界、无相邻重复、后退前进可逆与删除清扫不留幽灵项', () => {
+    const entryArb: fc.Arbitrary<DeckNavEntry> = fc.oneof(
+      fc.record({ kind: fc.constant('chat' as const), sessionId: fc.constantFrom('', 's-1', 's-2', 's-3') }),
+      fc.record({ kind: fc.constant('workflow' as const), workflowId: fc.constantFrom('w-1', 'w-2', 'w-3') }),
+      fc.record({ kind: fc.constant('workflow-draft' as const), draftNonce: fc.integer({ min: 1, max: 4 }) }),
+      fc.constant({ kind: 'workflow-gallery' as const }),
+      fc.record({
+        kind: fc.constant('settings' as const),
+        tab: fc.constantFrom('connection' as const, 'keys' as const, 'plugins' as const),
+      }),
+    )
+    const opArb = fc.oneof(
+      fc.record({ type: fc.constant('push' as const), entry: entryArb }),
+      fc.record({ type: fc.constant('replace' as const), entry: entryArb }),
+      fc.record({ type: fc.constant('back' as const) }),
+      fc.record({ type: fc.constant('forward' as const) }),
+      fc.record({
+        type: fc.constant('prune' as const),
+        kind: fc.constantFrom<'chat' | 'workflow'>('chat', 'workflow'),
+        id: fc.constantFrom('s-1', 's-2', 'w-1', 'w-2'),
+      }),
+    )
+
+    fc.assert(
+      fc.property(fc.array(opArb, { minLength: 1, maxLength: 120 }), (ops) => {
+        let h = createNavHistory()
+        for (const op of ops) {
+          if (op.type === 'push') {
+            h = pushNavEntry(h, op.entry)
+            expect(canGoForwardNav(h)).toBe(false)
+          } else if (op.type === 'replace') {
+            h = replaceCurrentNavEntry(h, op.entry)
+          } else if (op.type === 'back') {
+            if (canGoBackNav(h)) {
+              const before = currentNavEntry(h)
+              h = goBackNav(h)
+              expect(currentNavEntry(goForwardNav(h))).toEqual(before)
+            } else {
+              expect(goBackNav(h)).toBe(h)
+            }
+          } else if (op.type === 'forward') {
+            h = goForwardNav(h)
+          } else {
+            h = pruneNavHistoryById(h, op.kind, op.id)
+            const hasGhost = h.entries.some(
+              (e) =>
+                (op.kind === 'chat' && e.kind === 'chat' && e.sessionId === op.id) ||
+                (op.kind === 'workflow' && e.kind === 'workflow' && e.workflowId === op.id),
+            )
+            expect(hasGhost).toBe(false)
+          }
+
+          expect(h.entries.length).toBeGreaterThanOrEqual(1)
+          expect(h.entries.length).toBeLessThanOrEqual(MAX_NAV_HISTORY_ENTRIES)
+          expect(h.index).toBeGreaterThanOrEqual(0)
+          expect(h.index).toBeLessThan(h.entries.length)
+          for (let i = 1; i < h.entries.length; i += 1) {
+            expect(navEntriesEqual(h.entries[i - 1], h.entries[i])).toBe(false)
           }
         }
       }),

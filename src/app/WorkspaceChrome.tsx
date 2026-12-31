@@ -1,8 +1,12 @@
 // 主工作区插槽视图：侧边栏新建会话栏、空态欢迎页、已停止会话恢复横幅与输入框元信息条。
 
-import { Box, Button, IconButton, Stack, Tooltip, Typography } from '@mui/material'
+import { Badge, Box, Button, ButtonBase, IconButton, Stack, Tooltip, Typography } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
+import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded'
+import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded'
 import CableIcon from '@mui/icons-material/Cable'
+import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded'
+import HistoryRoundedIcon from '@mui/icons-material/HistoryRounded'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
 import RefreshIcon from '@mui/icons-material/Refresh'
 import StorefrontIcon from '@mui/icons-material/Storefront'
@@ -10,33 +14,61 @@ import { formatContextUsageLabel, formatUsageSummary, type SessionTimelineState 
 import type { PluginSummary, UpdateSessionParams } from '../scheduler/types'
 import { SettingsPill } from '../ui/settings/SettingsSurfaces'
 import type { SchedulerConnectionStatus } from '../ui/settings/SchedulerConnectionPanel'
+import { colorMixVar } from '../ui/theme/deckMuiTheme'
 import { SessionHotControls } from './SessionHotControls'
 
 export function SidebarHeaderActions(props: {
   disabled: boolean
+  historyCount?: number
+  offDeskCount?: number
   onNewSession: () => void
+  onOpenHistory?: () => void
   onRefreshSessions: () => void
 }) {
+  const { disabled, historyCount = 0, offDeskCount = 0, onNewSession, onOpenHistory, onRefreshSessions } = props
   return (
     <Stack direction="row" spacing={0.5} alignItems="center" sx={{ px: 1, pt: 1, pb: 0.5, flexShrink: 0 }}>
       <Button
         size="small"
         variant="contained"
         startIcon={<AddIcon fontSize="small" />}
-        disabled={props.disabled}
-        onClick={props.onNewSession}
+        disabled={disabled}
+        onClick={onNewSession}
         fullWidth
         sx={{ borderRadius: 2, fontWeight: 800, boxShadow: 'none', textTransform: 'none' }}
       >
         新建会话
       </Button>
+      {onOpenHistory ? (
+        <Tooltip title={`会话历史记录（共 ${historyCount} 条${offDeskCount > 0 ? `，${offDeskCount} 条未在当前桌面` : ''}）`}>
+          <span>
+            <IconButton
+              size="small"
+              aria-label="会话历史记录"
+              data-testid="open-session-history-btn"
+              disabled={disabled}
+              onClick={onOpenHistory}
+              sx={{ bgcolor: 'var(--deck-surface-muted)' }}
+            >
+              <Badge
+                color="primary"
+                variant="dot"
+                invisible={offDeskCount === 0}
+                overlap="circular"
+              >
+                <HistoryRoundedIcon fontSize="small" />
+              </Badge>
+            </IconButton>
+          </span>
+        </Tooltip>
+      ) : null}
       <Tooltip title="刷新会话列表">
         <span>
           <IconButton
             size="small"
             aria-label="刷新会话列表"
-            disabled={props.disabled}
-            onClick={props.onRefreshSessions}
+            disabled={disabled}
+            onClick={onRefreshSessions}
           >
             <RefreshIcon fontSize="small" />
           </IconButton>
@@ -46,20 +78,157 @@ export function SidebarHeaderActions(props: {
   )
 }
 
+export function TopbarNavHistoryControls(props: {
+  canBack: boolean
+  canForward: boolean
+  onBack: () => void
+  onForward: () => void
+}) {
+  const { canBack, canForward, onBack, onForward } = props
+  return (
+    <Stack
+      direction="row"
+      spacing={0.25}
+      alignItems="center"
+      sx={{
+        height: 32,
+        px: 0.35,
+        borderRadius: 999,
+        bgcolor: 'var(--deck-surface-muted)',
+      }}
+    >
+      <Tooltip title="后退到上一页面">
+        <span>
+          <IconButton
+            size="small"
+            aria-label="后退"
+            data-testid="nav-back-btn"
+            disabled={!canBack}
+            onClick={onBack}
+            sx={{ width: 26, height: 26 }}
+          >
+            <ArrowBackRoundedIcon sx={{ fontSize: 17 }} />
+          </IconButton>
+        </span>
+      </Tooltip>
+      <Tooltip title="前进到下一页面">
+        <span>
+          <IconButton
+            size="small"
+            aria-label="前进"
+            data-testid="nav-forward-btn"
+            disabled={!canForward}
+            onClick={onForward}
+            sx={{ width: 26, height: 26 }}
+          >
+            <ArrowForwardRoundedIcon sx={{ fontSize: 17 }} />
+          </IconButton>
+        </span>
+      </Tooltip>
+    </Stack>
+  )
+}
+
+export function TopbarWorkflowGalleryButton(props: {
+  active: boolean
+  totalCount: number
+  offDeskCount: number
+  onClick: () => void
+}) {
+  const { active, totalCount, offDeskCount, onClick } = props
+  const tooltipText = active
+    ? '点击返回上一页面'
+    : `打开任务资产库（共 ${totalCount} 个${offDeskCount > 0 ? `，${offDeskCount} 个未在当前桌面` : ''}）`
+  return (
+    <Tooltip title={tooltipText}>
+      <ButtonBase
+        aria-label="任务资产库"
+        aria-pressed={active}
+        data-testid="open-workflow-gallery-btn"
+        onClick={onClick}
+        sx={{
+          height: 32,
+          px: 1.5,
+          borderRadius: 999,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 0.75,
+          bgcolor: active ? 'primary.main' : 'var(--deck-surface-muted)',
+          color: active ? 'primary.contrastText' : 'var(--deck-text)',
+          transition: 'none',
+          '&:hover': {
+            bgcolor: active ? 'primary.main' : colorMixVar('--deck-accent', 12),
+          },
+        }}
+      >
+        <Badge
+          color="primary"
+          variant="dot"
+          invisible={active || offDeskCount === 0}
+          overlap="circular"
+        >
+          <GridViewRoundedIcon sx={{ fontSize: 18 }} />
+        </Badge>
+        <Typography sx={{ fontSize: 13.5, fontWeight: 800, lineHeight: 1.2 }} noWrap>
+          任务资产库
+        </Typography>
+        <Typography
+          sx={{
+            fontSize: 12,
+            fontWeight: 800,
+            lineHeight: 1.2,
+            opacity: active ? 0.92 : 0.74,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {totalCount}
+        </Typography>
+      </ButtonBase>
+    </Tooltip>
+  )
+}
+
+export function SidebarEmptyLibraryAction(props: {
+  count: number
+  kind: 'session' | 'workflow'
+  onClick: () => void
+}) {
+  const { count, kind, onClick } = props
+  if (count <= 0) return null
+  return (
+    <Button
+      size="small"
+      variant="text"
+      startIcon={
+        kind === 'workflow' ? (
+          <GridViewRoundedIcon fontSize="small" />
+        ) : (
+          <HistoryRoundedIcon fontSize="small" />
+        )
+      }
+      onClick={onClick}
+      sx={{ borderRadius: 2, bgcolor: 'var(--deck-surface-muted)' }}
+    >
+      {kind === 'workflow' ? `浏览任务资产库（${count}）` : `打开历史记录（${count}）`}
+    </Button>
+  )
+}
+
 export function WorkflowSidebarHeaderActions(props: {
   disabled: boolean
   loading?: boolean
   onNewWorkflow: () => void
   onRefreshWorkflows: () => void
 }) {
+  const { disabled, loading, onNewWorkflow, onRefreshWorkflows } = props
   return (
     <Stack direction="row" spacing={0.5} alignItems="center" sx={{ px: 1, pt: 1, pb: 0.5, flexShrink: 0 }}>
       <Button
         size="small"
         variant="contained"
         startIcon={<AddIcon fontSize="small" />}
-        disabled={props.disabled}
-        onClick={props.onNewWorkflow}
+        disabled={disabled}
+        onClick={onNewWorkflow}
         fullWidth
         sx={{ borderRadius: 2, fontWeight: 800, boxShadow: 'none', textTransform: 'none' }}
       >
@@ -70,8 +239,8 @@ export function WorkflowSidebarHeaderActions(props: {
           <IconButton
             size="small"
             aria-label="刷新调度任务列表"
-            disabled={props.disabled || props.loading}
-            onClick={props.onRefreshWorkflows}
+            disabled={disabled || loading}
+            onClick={onRefreshWorkflows}
           >
             <RefreshIcon fontSize="small" />
           </IconButton>
@@ -84,11 +253,21 @@ export function WorkflowSidebarHeaderActions(props: {
 export function ChatEmptyWelcome(props: {
   connectionStatus: SchedulerConnectionStatus
   hasEnabledPlugins: boolean
+  historyCount?: number
   onNewSession: () => void
+  onOpenHistory?: () => void
   onOpenConnectionSettings: () => void
   onOpenPluginsSettings: () => void
 }) {
-  const { connectionStatus, hasEnabledPlugins, onNewSession, onOpenConnectionSettings, onOpenPluginsSettings } = props
+  const {
+    connectionStatus,
+    hasEnabledPlugins,
+    historyCount = 0,
+    onNewSession,
+    onOpenHistory,
+    onOpenConnectionSettings,
+    onOpenPluginsSettings,
+  } = props
   const connected = connectionStatus === 'connected'
 
   return (
@@ -100,13 +279,25 @@ export function ChatEmptyWelcome(props: {
         {!connected
           ? '尚未连接到 eucli-agent-scheduler。请先配置调度服务端地址与 Bearer 访问密钥。'
           : hasEnabledPlugins
-            ? '选择一个现有会话，或点击下方按钮创建新的 Agent 调度会话。'
+            ? historyCount > 0
+              ? '当前工作桌面没有打开的会话，可新建会话或从历史记录中重新打开。'
+              : '选择一个现有会话，或点击下方按钮创建新的 Agent 调度会话。'
             : '已连接调度服务端，请先安装并启用至少一个 Agent 插件后再发起会话。'}
       </Typography>
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', justifyContent: 'center', rowGap: 1 }}>
         {connected && hasEnabledPlugins ? (
           <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={onNewSession}>
             新建 Agent 会话
+          </Button>
+        ) : null}
+        {connected && historyCount > 0 && onOpenHistory ? (
+          <Button
+            variant="text"
+            startIcon={<HistoryRoundedIcon fontSize="small" />}
+            onClick={onOpenHistory}
+            sx={{ bgcolor: 'var(--deck-surface)', boxShadow: 'var(--deck-shadow-soft)' }}
+          >
+            会话历史记录（{historyCount}）
           </Button>
         ) : null}
         <Button

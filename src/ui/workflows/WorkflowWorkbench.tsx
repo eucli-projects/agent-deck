@@ -3,10 +3,12 @@
 import * as React from 'react'
 import { Box, Button, Divider, IconButton, Paper, Stack, TextField, Tooltip, Typography } from '@mui/material'
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined'
+import AddIcon from '@mui/icons-material/Add'
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline'
 import CloseIcon from '@mui/icons-material/Close'
 import CodeOutlinedIcon from '@mui/icons-material/CodeOutlined'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import GridViewRoundedIcon from '@mui/icons-material/GridViewRounded'
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded'
 import RedoRoundedIcon from '@mui/icons-material/RedoRounded'
 import SaveIcon from '@mui/icons-material/Save'
@@ -53,6 +55,8 @@ export type WorkflowWorkbenchSubTab = 'canvas' | 'runs'
 export type WorkflowWorkbenchProps = {
   connected: boolean
   active?: boolean
+  creatingDraft?: boolean
+  libraryCount?: number
   topbarHeight?: number
   workflow: WorkflowDefinition | null
   plugins: readonly PluginSummary[]
@@ -67,6 +71,8 @@ export type WorkflowWorkbenchProps = {
   unreadRunIds?: ReadonlySet<string>
   cancellingRunId: string
   draftNonce: number
+  onNewWorkflow?: () => void
+  onOpenLibrary?: () => void
   onSaveWorkflow: (input: WorkflowInput, existingId: string | null) => Promise<WorkflowDefinition | null>
   onDeleteWorkflow: (workflowId: string) => void | Promise<unknown>
   onValidateWorkflow: (workflowId: string) => void | Promise<unknown>
@@ -706,7 +712,61 @@ function WorkflowWorkbenchBody(props: WorkflowWorkbenchProps) {
   )
 }
 
-export function WorkflowWorkbench(props: WorkflowWorkbenchProps) {
+function WorkflowEmptyDeskState(props: {
+  connected: boolean
+  libraryCount: number
+  topbarHeight: number
+  onNewWorkflow?: () => void
+  onOpenLibrary?: () => void
+}) {
+  const { connected, libraryCount, topbarHeight, onNewWorkflow, onOpenLibrary } = props
+  return (
+    <Box
+      data-testid="workflow-empty-desk"
+      sx={{
+        flex: 1,
+        minWidth: 0,
+        minHeight: 0,
+        display: 'grid',
+        placeItems: 'center',
+        pt: `${topbarHeight + 8}px`,
+        px: 2,
+      }}
+    >
+      <Stack spacing={2} alignItems="center" sx={{ textAlign: 'center', maxWidth: 460 }}>
+        <Typography variant="h6" sx={{ fontWeight: 900, color: 'var(--deck-text)' }}>
+          调度任务工作台
+        </Typography>
+        <Typography variant="body2" sx={{ color: 'var(--deck-text-muted)' }}>
+          {!connected
+            ? '尚未连接到调度服务端，请先连通后再编排或运行调度任务。'
+            : libraryCount > 0
+              ? '当前工作桌面没有打开的调度任务。你可以新建任务，或前往「任务资产库」浏览全部工作流卡片。'
+              : '点击下方按钮新建第一个声明式多 Agent / 程序调度工作流。'}
+        </Typography>
+        <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', justifyContent: 'center', rowGap: 1 }}>
+          {connected && onNewWorkflow ? (
+            <Button variant="contained" startIcon={<AddIcon fontSize="small" />} onClick={onNewWorkflow}>
+              新建调度任务
+            </Button>
+          ) : null}
+          {connected && libraryCount > 0 && onOpenLibrary ? (
+            <Button
+              variant="text"
+              startIcon={<GridViewRoundedIcon fontSize="small" />}
+              onClick={onOpenLibrary}
+              sx={{ bgcolor: 'var(--deck-surface)', boxShadow: 'var(--deck-shadow-soft)' }}
+            >
+              浏览任务资产库（{libraryCount}）
+            </Button>
+          ) : null}
+        </Stack>
+      </Stack>
+    </Box>
+  )
+}
+
+function WorkflowWorkbenchMountGuard(props: WorkflowWorkbenchProps) {
   // 仅在真正切换到其他工作流或显式新建草稿时重置画布实例；
   // 原地保存（服务端刷新 updated_at 或新草稿首次落库获得 id）绝不卸载重建，从而保住右侧节点详情栏、视口缩放与撤销历史。
   const [mountState, setMountState] = React.useState(() => ({
@@ -765,4 +825,20 @@ export function WorkflowWorkbench(props: WorkflowWorkbenchProps) {
       onSaveWorkflow={handleSavePreservingMount}
     />
   )
+}
+
+export function WorkflowWorkbench(props: WorkflowWorkbenchProps) {
+  const creatingDraft = props.creatingDraft ?? true
+  if (!props.workflow && !creatingDraft) {
+    return (
+      <WorkflowEmptyDeskState
+        connected={props.connected}
+        libraryCount={props.libraryCount ?? 0}
+        topbarHeight={props.topbarHeight ?? 40}
+        onNewWorkflow={props.onNewWorkflow}
+        onOpenLibrary={props.onOpenLibrary}
+      />
+    )
+  }
+  return <WorkflowWorkbenchMountGuard {...props} />
 }

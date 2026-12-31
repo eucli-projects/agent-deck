@@ -1,11 +1,10 @@
 import * as React from 'react'
-import { AppBar, Box, ButtonBase, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material'
+import { AppBar, Box, IconButton, Stack, Toolbar, Tooltip, Typography } from '@mui/material'
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
 import MenuIcon from '@mui/icons-material/Menu'
 import MenuOpenIcon from '@mui/icons-material/MenuOpen'
 import SettingsIcon from '@mui/icons-material/Settings'
 import { DEFAULT_SIDEBAR_TOPBAR_HEIGHT } from '../components/SidebarFrame'
-import type { SchedulerConnectionStatus } from '../settings/SchedulerConnectionPanel'
 import { colorMixVar } from '../theme/deckMuiTheme'
 
 export type DeckTopBarPage = 'chat' | 'workflows' | 'settings'
@@ -16,9 +15,6 @@ export type DeckTopBarProps = {
   subtitle?: string
   sidebarOpen?: boolean
   onToggleSidebar?: () => void
-  connectionStatus?: SchedulerConnectionStatus
-  connectionLabel?: string
-  onClickConnection?: () => void
   onOpenSettings?: () => void
   onCloseSettings?: () => void
   extraActions?: React.ReactNode
@@ -27,66 +23,6 @@ export type DeckTopBarProps = {
   height?: number
   topbarOpacity?: number
   topbarBlur?: number
-}
-
-const CONNECTION_META: Record<SchedulerConnectionStatus, { label: string; dotColor: string; bg: string }> = {
-  connected: { label: '已连接', dotColor: 'var(--deck-success)', bg: 'var(--deck-success-soft)' },
-  connecting: { label: '连接中', dotColor: 'var(--deck-warning)', bg: 'var(--deck-warning-soft)' },
-  disconnected: { label: '未连接', dotColor: 'var(--deck-text-muted)', bg: 'var(--deck-surface-muted)' },
-  error: { label: '连接异常', dotColor: 'var(--deck-danger)', bg: 'var(--deck-danger-soft)' },
-}
-
-function ConnectionStatusBadge(props: {
-  status: SchedulerConnectionStatus
-  label?: string
-  onClick?: () => void
-}) {
-  const { status, label, onClick } = props
-  const meta = CONNECTION_META[status] || CONNECTION_META.disconnected
-  const text = label || meta.label
-
-  const content = (
-    <Stack
-      direction="row"
-      spacing={0.65}
-      alignItems="center"
-      data-connection-status={status}
-      sx={{
-        px: 1,
-        py: 0.35,
-        borderRadius: 999,
-        bgcolor: meta.bg,
-        color: 'var(--deck-text)',
-      }}
-    >
-      <Box
-        component="span"
-        sx={{
-          width: 7,
-          height: 7,
-          borderRadius: '50%',
-          bgcolor: meta.dotColor,
-          flexShrink: 0,
-        }}
-      />
-      <Typography variant="caption" sx={{ fontWeight: 800, lineHeight: 1.2 }} noWrap>
-        {text}
-      </Typography>
-    </Stack>
-  )
-
-  if (!onClick) return content
-  return (
-    <Tooltip title="查看调度服务端连接设置">
-      <ButtonBase
-        aria-label={`调度连接状态：${text}`}
-        onClick={onClick}
-        sx={{ borderRadius: 999 }}
-      >
-        {content}
-      </ButtonBase>
-    </Tooltip>
-  )
 }
 
 function DeckTopBarLeft(props: {
@@ -102,7 +38,7 @@ function DeckTopBarLeft(props: {
     return (
       <>
         {onCloseSettings ? (
-          <Tooltip title="返回对话">
+          <Tooltip title="退出设置">
             <IconButton size="small" aria-label="返回对话" onClick={onCloseSettings}>
               <ChevronLeftIcon fontSize="small" />
             </IconButton>
@@ -144,7 +80,7 @@ function DeckTopBarLeft(props: {
   )
 }
 
-// agent-deck 顶栏：展示当前页面/会话标题、侧边栏切换、设置入口、调度连接徽章与独立窗口控制槽。
+// agent-deck 顶栏：展示当前页面/会话标题、侧边栏切换、全局页面导航与资产入口、设置按钮与独立窗口控制槽。
 export function DeckTopBar(props: DeckTopBarProps) {
   const {
     page,
@@ -152,9 +88,6 @@ export function DeckTopBar(props: DeckTopBarProps) {
     subtitle,
     sidebarOpen = true,
     onToggleSidebar,
-    connectionStatus,
-    connectionLabel,
-    onClickConnection,
     onOpenSettings,
     onCloseSettings,
     extraActions,
@@ -205,14 +138,6 @@ export function DeckTopBar(props: DeckTopBarProps) {
         />
 
         <Box sx={{ flex: 1, minWidth: 8 }} />
-
-        {connectionStatus ? (
-          <ConnectionStatusBadge
-            status={connectionStatus}
-            label={connectionLabel}
-            onClick={onClickConnection}
-          />
-        ) : null}
 
         {extraActions}
 
