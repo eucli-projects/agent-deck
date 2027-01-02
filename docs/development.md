@@ -2,7 +2,7 @@
 
 # 开发、构建与测试
 
-本应用采用 Tauri v2（Rust）+ React/Vite（pnpm）+ Go sidecar 架构，开发与治理底座对齐 `eucli-repo-base@0.1.0` 与 `eucli-test-base@0.8.0`。完整脚本清单以 `package.json` 为准，应用声明以 `fw-app.json` 为准，模板版本印记以 `eucli-templates.json` 为准。
+本应用采用 Tauri v2（Rust）+ React/Vite（pnpm）+ Go sidecar 架构，开发与治理底座对齐 `eucli-repo-base@0.1.0` 与 `eucli-test-base@0.11.1`。完整脚本清单以 `package.json` 为准，应用声明以 `fw-app.json` 为准，模板版本印记以 `eucli-templates.json` 为准。
 
 如需自定义输出目录或多实例并行调试，先看 [dev/README.md](../dev/README.md) 与 [launch/README.md](../launch/README.md)。
 
@@ -32,7 +32,7 @@ pnpm run apps:version:check  # 校验 package / tauri / Cargo / eucli-templates.
 | 命令 | 用途 |
 | --- | --- |
 | `go -C .dev-tools run ./cmd/run-actions --root .. --list` | 查看全部可用动作名 |
-| `go -C .dev-tools run ./cmd/run-actions --root .. verify-static` | 静态门禁：Go Lint（`.dev-tools` + `backend-go`）+ 前端/Rust Lint + 密钥扫描 + 文档一跳门禁 + 三颗通用基线原子（`verify-ssot`/`verify-lint-baseline`/`verify-timeout-baseline`）+ 测试体系元自检（含 `SIZE-01`/`CI-01/02`/`ISO-02`/`TPL-01`）+ 版本一致性 |
+| `go -C .dev-tools run ./cmd/run-actions --root .. verify-static` | 静态门禁：先并行执行只读门禁 `verify-static-readonly`（Go Lint、密钥扫描、文档一跳门禁、四颗通用基线原子 `verify-ssot`/`verify-lint-baseline`/`verify-timeout-baseline`/`verify-testdata --static`、测试体系元自检与版本一致性），再串行执行前端/Rust Lint（`atom-app-lint`） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-unit` | 全量单测与属性测试（Go 底座、Go 侧车、Rust、构建脚本、前端单测/契约棘轮/属性测试与原生 CDP 插件自测） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. verify-fast` | 本机快速闭环：`verify-static` → `verify-unit` |
 | `go -C .dev-tools run ./cmd/run-actions --root .. dev-preview` | 一键拉起本地隔离桌面预览实例（自动灌数与分配 CDP 端口） |
@@ -45,6 +45,7 @@ pnpm run apps:version:check  # 校验 package / tauri / Cargo / eucli-templates.
 | `go -C .dev-tools run ./cmd/run-actions --root .. testdata-list` | 查看测试数据生成器预设与主题清单 |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-status` | 查看最近 5 次云端 CI 运行状态（`gh run list --limit 5`） |
 | `go -C .dev-tools run ./cmd/run-actions --root .. ci-watch` | 按 30 秒间隔盯控云端 CI 运行直至结束（`gh run watch --interval 30 --exit-status`） |
+| `go -C .dev-tools run ./cmd/run-actions --root .. ci-logs-sync` | 增量同步最近 100 次云端测试与发版运行日志及耗时索引（单仓落 `.ci-logs/`，多分支开发空间落外层 `runtime/ci-logs/`） |
 
 ## Windows 云端 CI 与三层云端发布流
 
